@@ -214,7 +214,7 @@ pub fn run_gop_menu(
         fill_rect(&mut gop, 0, header_h, screen_w, 2 * scale, ACCENT_CYAN);
 
         let title = format!(
-            "Reboot  |  RIM 0.12  |  {}  |  SB:{}  |  {} disk(s) ({} KiB)",
+            "Reboot  |  RIM  |  {}  |  SB:{}  |  {} disk(s) ({} KiB)",
             arch,
             secure_boot.as_str(),
             disks.len(),

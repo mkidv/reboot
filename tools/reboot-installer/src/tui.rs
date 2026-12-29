@@ -371,13 +371,13 @@ fn draw_ui(frame: &mut Frame, app: &mut App) {
     // Header
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
-            " Reboot Installer v0.5.0 ",
+            concat!(" Reboot Installer v", env!("CARGO_PKG_VERSION"), " "),
             Style::default()
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw("| Powered by "),
-        Span::styled("RIM 0.12.2", Style::default().fg(Color::Green)),
+        Span::styled("RIM", Style::default().fg(Color::Green)),
         Span::raw(" | Pure OS Kernel Syscalls"),
     ]))
     .block(

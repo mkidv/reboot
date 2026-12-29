@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Lazy streaming ISO boot engine powered by RIM 0.12.0:
+//! Lazy streaming ISO boot engine powered by RIM:
 //! 1. Prefers Direct Linux EFI Stub (`EFI_LOAD_FILE2_PROTOCOL` + distro profile) when a known
 //!    Linux Live ISO is detected (survives `ExitBootServices()` and mounts real rootfs).
 //! 2. Falls back seamlessly to El Torito EFI FAT chainloading for generic EFI ISOs.

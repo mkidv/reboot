@@ -262,7 +262,7 @@ pub fn run_firmware_panel(arch: TargetArch, secure_boot: SecureBootStatus) {
     }
 }
 
-/// Interactive self-install wizard (`--features provisioning`) powered by `rimgen 0.12.0`.
+/// Interactive self-install wizard (`--features provisioning`) powered by `rimgen`.
 ///
 /// Explicitly excludes the active boot disk (`LoadedImage::device()`), rejects read-only
 /// or < 128 MiB targets, and requires double confirmation before writing GPT + FAT32 ESP + ExFAT.
@@ -341,7 +341,7 @@ fn run_self_install_wizard(arch: TargetArch) -> String {
     loop {
         clear_screen();
         println!("============================================================");
-        println!("  Install REBOOT to Drive (rimgen 0.12.0 -- DESTRUCTIVE)");
+        println!("  Install Reboot to Drive (rimgen -- DESTRUCTIVE)");
         println!("============================================================");
         for (idx, (h, bytes, bs)) in candidates.iter().enumerate() {
             let marker = if idx == sel { ">" } else { " " };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 //! `reboot-installer`: cross-platform pure-Rust USB/disk flasher & non-destructive ESP updater
-//! for Reboot, powered by RIM 0.12.1 (`rimhost::devices`, `rimgen`, `rimdisk`, `rimfs`).
+//! for Reboot, powered by RIM (`rimhost::devices`, `rimgen`, `rimdisk`, `rimfs`).
 
 mod tui;
 
@@ -17,7 +17,10 @@ use rimio::prelude::FileRimIO;
 
 fn print_usage() {
     println!(
-        r#"reboot-installer 0.5.0 -- Pure-Rust USB/Disk Installer for Reboot (RIM 0.12.2)
+        concat!(
+            "reboot-installer ",
+            env!("CARGO_PKG_VERSION"),
+            r#" -- Pure-Rust USB/Disk Installer for Reboot (RIM)
 
 USAGE:
   reboot-installer           (launches interactive ratatui TUI wizard)
@@ -37,6 +40,7 @@ OPTIONS:
   --yes                Skip interactive confirmation prompt
   -h, --help           Show this help message
 "#
+        )
     );
 }
 

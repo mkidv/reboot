@@ -36,7 +36,7 @@ pub enum MenuAction {
 /// Prints the Phase 1/3 discovery summary (used before menu or in non-interactive fallback).
 pub fn print_discovery_report(disks: &[UefiDiscoveredDisk], arch: TargetArch) {
     println!("============================================================");
-    println!("  Reboot -- Powered by RIM 0.12.0 (arch: {})", arch);
+    println!("  Reboot -- Powered by RIM (arch: {})", arch);
     println!("============================================================");
     println!("Discovered {} physical block device(s):", disks.len());
 
@@ -175,7 +175,7 @@ pub fn run_main_menu(
         clear_screen();
         println!("============================================================");
         println!(
-            "  Reboot (RIM 0.12) | {} | SecureBoot: {} | {} disk(s) ({} KiB)",
+            "  Reboot (RIM) | {} | SecureBoot: {} | {} disk(s) ({} KiB)",
             arch,
             secure_boot.as_str(),
             disks.len(),

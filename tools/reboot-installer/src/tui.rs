@@ -8,7 +8,6 @@
 //! and streams live `BuildEvent` progress from a worker thread.
 
 use std::io;
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
@@ -25,9 +24,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
-use reboot_installer::{
-    RebootPayloads, detect_default_efi_binary, install_to_io, update_existing_esp,
-};
+use reboot_installer::{RebootPayloads, install_to_io, resolve_efi_payload, update_existing_esp};
 use rimgen::builder::BuildEvent;
 use rimhost::devices::{PhysicalDriveInfo, RawDeviceRimIO, RawOpenOptions, list_physical_drives};
 
@@ -73,8 +70,8 @@ struct App {
     drives: Vec<PhysicalDriveInfo>,
     list_state: ListState,
     mode: ActionMode,
-    x64_path: Option<PathBuf>,
-    aa64_path: Option<PathBuf>,
+    x64_payload: Option<(String, Vec<u8>)>,
+    aa64_payload: Option<(String, Vec<u8>)>,
     status_line: String,
     modal: ModalState,
 }
@@ -85,8 +82,12 @@ impl App {
             drives: Vec::new(),
             list_state: ListState::default(),
             mode: ActionMode::CleanInstall,
-            x64_path: detect_default_efi_binary("x86_64-unknown-uefi"),
-            aa64_path: detect_default_efi_binary("aarch64-unknown-uefi"),
+            x64_payload: resolve_efi_payload(None, "x86_64-unknown-uefi")
+                .ok()
+                .flatten(),
+            aa64_payload: resolve_efi_payload(None, "aarch64-unknown-uefi")
+                .ok()
+                .flatten(),
             status_line: String::from(
                 "Ready. Select a target drive and press [Enter], or [M] to switch mode.",
             ),
@@ -159,8 +160,8 @@ impl App {
             return;
         }
 
-        let boot_x64 = self.x64_path.as_ref().and_then(|p| std::fs::read(p).ok());
-        let boot_aa64 = self.aa64_path.as_ref().and_then(|p| std::fs::read(p).ok());
+        let boot_x64 = self.x64_payload.as_ref().map(|(_, b)| b.clone());
+        let boot_aa64 = self.aa64_payload.as_ref().map(|(_, b)| b.clone());
         if boot_x64.is_none() && boot_aa64.is_none() {
             self.status_line = String::from(
                 "No EFI binaries found. Run `cargo build --release --target x86_64-unknown-uefi` first.",
@@ -437,18 +438,12 @@ fn draw_ui(frame: &mut Frame, app: &mut App) {
     frame.render_stateful_widget(drives_list, chunks[1], &mut app.list_state);
 
     // Mode & Payloads panel
-    let x64_span = match &app.x64_path {
-        Some(p) => Span::styled(
-            format!("OK ({})", p.display()),
-            Style::default().fg(Color::Green),
-        ),
+    let x64_span = match &app.x64_payload {
+        Some((src, _)) => Span::styled(format!("OK ({src})"), Style::default().fg(Color::Green)),
         None => Span::styled("not built", Style::default().fg(Color::DarkGray)),
     };
-    let aa64_span = match &app.aa64_path {
-        Some(p) => Span::styled(
-            format!("OK ({})", p.display()),
-            Style::default().fg(Color::Green),
-        ),
+    let aa64_span = match &app.aa64_payload {
+        Some((src, _)) => Span::styled(format!("OK ({src})"), Style::default().fg(Color::Green)),
         None => Span::styled("not built", Style::default().fg(Color::DarkGray)),
     };
     let mode_color = match app.mode {

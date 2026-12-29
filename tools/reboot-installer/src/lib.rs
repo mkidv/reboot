@@ -12,6 +12,8 @@ use rimgen::guid::{GuidGenerator, SeededGuidGenerator};
 use rimgen::layout::{Filesystem, Layout, Partition, PartitionKind};
 use rimio::prelude::{ReadOnlyFileRimIO, RimIO, RimRead, SliceRimIO};
 
+include!(concat!(env!("OUT_DIR"), "/embedded_efi.rs"));
+
 /// Fixed 64 MiB FAT32 EFI System Partition size.
 pub const DEFAULT_ESP_BYTES: u64 = 64 * 1024 * 1024;
 /// Minimum total target size (128 MiB: 64 MiB ESP + >= 64 MiB ExFAT ISO_DATA).
@@ -305,4 +307,35 @@ pub fn detect_default_efi_binary(target_triple: &str) -> Option<PathBuf> {
     }
 
     candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Resolves an EFI binary by checking an explicit override path, then a colocated/local file,
+/// and finally the binary embedded directly inside `reboot-installer`.
+pub fn resolve_efi_payload(
+    explicit: Option<&Path>,
+    target_triple: &str,
+) -> Result<Option<(String, Vec<u8>)>> {
+    if let Some(p) = explicit {
+        let bytes = std::fs::read(p).with_context(|| format!("Failed to read {}", p.display()))?;
+        return Ok(Some((p.display().to_string(), bytes)));
+    }
+
+    let embedded = match target_triple {
+        "x86_64-unknown-uefi" => EMBEDDED_BOOT_X64,
+        "aarch64-unknown-uefi" => EMBEDDED_BOOT_AA64,
+        _ => None,
+    };
+    if let Some(bytes) = embedded {
+        return Ok(Some((
+            format!("embedded ({} KiB)", bytes.len() / 1024),
+            bytes.to_vec(),
+        )));
+    }
+
+    if let Some(p) = detect_default_efi_binary(target_triple) {
+        let bytes = std::fs::read(&p).with_context(|| format!("Failed to read {}", p.display()))?;
+        return Ok(Some((p.display().to_string(), bytes)));
+    }
+
+    Ok(None)
 }

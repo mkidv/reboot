@@ -10,9 +10,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use reboot_installer::{
-    RebootPayloads, detect_default_efi_binary, install_to_io, update_existing_esp,
-};
+use reboot_installer::{RebootPayloads, install_to_io, resolve_efi_payload, update_existing_esp};
 use rimgen::builder::BuildEvent;
 use rimhost::devices::{PhysicalDriveInfo, RawDeviceRimIO, RawOpenOptions, list_physical_drives};
 use rimio::prelude::FileRimIO;
@@ -182,26 +180,17 @@ fn parse_common_args(args: &[String]) -> Result<CommonArgs> {
 }
 
 fn load_payloads(args: &CommonArgs) -> Result<RebootPayloads> {
-    let x64_path = args
-        .x64
-        .clone()
-        .or_else(|| detect_default_efi_binary("x86_64-unknown-uefi"));
-    let aa64_path = args
-        .aa64
-        .clone()
-        .or_else(|| detect_default_efi_binary("aarch64-unknown-uefi"));
-
-    let boot_x64 = match x64_path {
-        Some(ref p) => {
-            println!("[*] x86_64 payload : {}", p.display());
-            Some(std::fs::read(p).with_context(|| format!("Failed to read {}", p.display()))?)
+    let boot_x64 = match resolve_efi_payload(args.x64.as_deref(), "x86_64-unknown-uefi")? {
+        Some((src, bytes)) => {
+            println!("[*] x86_64 payload : {src}");
+            Some(bytes)
         }
         None => None,
     };
-    let boot_aa64 = match aa64_path {
-        Some(ref p) => {
-            println!("[*] aarch64 payload: {}", p.display());
-            Some(std::fs::read(p).with_context(|| format!("Failed to read {}", p.display()))?)
+    let boot_aa64 = match resolve_efi_payload(args.aa64.as_deref(), "aarch64-unknown-uefi")? {
+        Some((src, bytes)) => {
+            println!("[*] aarch64 payload: {src}");
+            Some(bytes)
         }
         None => None,
     };

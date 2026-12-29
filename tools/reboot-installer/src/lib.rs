@@ -137,6 +137,10 @@ where
         .add_partition(data);
     layout.total_disk_sectors = Some(total_sectors);
 
+    // Wipe stale MBR / primary GPT sectors on previously used drives before synthesis.
+    io.zero_at(0, 64 * 1024)
+        .map_err(|e| anyhow::anyhow!("Failed to wipe initial disk headers: {e:?}"))?;
+
     let report = build_on_io_with_options_and_events(
         &mut layout,
         io,

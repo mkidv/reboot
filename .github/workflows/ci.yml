@@ -18,6 +18,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Run reboot-core test suite
         run: cargo test -p reboot-core --features std -- --nocapture
+      - name: Run reboot-installer test suite
+        run: cargo test --manifest-path tools/reboot-installer/Cargo.toml -- --nocapture
 
   uefi-builds:
     name: UEFI dual-arch builds

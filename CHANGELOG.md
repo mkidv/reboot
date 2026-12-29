@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 *   **Full NVRAM Management & Sandbox CoW Editor (`src/nvram.rs`, `src/ui/firmware.rs`, `src/ui/explorer.rs`)**:
     *   Add confirmed `BootOrder` reordering (`[+]`/`[-]`), `BootXXXX` active toggle (`[A]`), last-boot label memory (`RebootLastBoot`), and `RebootBootOnce` Auto-Rollback detection.
     *   Add interactive line-oriented text editor (`[E]`) inside the 16 MiB CoW Sandbox Explorer writing exclusively to RAM via `FsVfsMut::write_file`.
+*   **Cross-Platform Installer (`tools/reboot-installer`)**:
+    *   Add standalone pure-Rust `reboot-installer` CLI powered by RIM 0.12.1 (`rimhost::devices`, `rimgen`, `rimdisk`, `rimfs`) with `list` (syscall-native physical drive discovery & system-disk protection), `install` (dual-arch `BOOTX64.EFI` + `BOOTAA64.EFI` GPT + FAT32 ESP + ExFAT `ISOS` synthesis with live `BuildEvent` progress and streaming `--iso` copy), and `update` (non-destructive in-place ESP update preserving existing ISOs).
 *   **Secure Boot Tooling (`docs/secure-boot.md`, `tools/sign_reboot.sh`)**:
     *   Add Shim + MOK signing script (`openssl` + `sbsign`) and enrollment guide.
 

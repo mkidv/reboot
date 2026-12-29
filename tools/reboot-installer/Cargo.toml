@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "reboot-installer"
+version = "0.5.0"
+edition = "2024"
+license = "MIT"
+description = "Cross-platform pure-Rust USB/disk installer and non-destructive ESP updater for Reboot, powered by RIM 0.12.1"
+
+[dependencies]
+anyhow = "1.0"
+rimio = { version = "0.12.1", features = ["std", "alloc"] }
+rimdisk = { version = "0.12.1", features = ["std", "alloc", "fat", "exfat", "ext", "ntfs", "iso"] }
+rimfs = { version = "0.12.1", features = ["std", "alloc", "fat", "exfat", "ext", "ntfs", "iso"] }
+rimgen = { version = "0.12.1", features = ["std", "alloc", "fat", "exfat", "ntfs"] }
+rimhost = { version = "0.12.1" }

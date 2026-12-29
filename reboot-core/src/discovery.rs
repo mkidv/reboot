@@ -89,6 +89,37 @@ pub struct ElToritoPayload {
     pub bytes: Vec<u8>,
 }
 
+/// Materialized EFI executable extracted lazily from a nested disk image container
+/// (`.img`, `.vhd`, `.qcow2`, `.vdi`, `.vmdk`) via `DiskSession<'_>`.
+#[derive(Debug, Clone)]
+pub struct DiskImageEfiPayload {
+    pub partition_selector: Option<usize>,
+    pub efi_path: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Errors that can occur while probing and extracting an EFI binary from a nested disk image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskImageError {
+    SessionOpenFailed,
+    NoBootablePartition,
+    EfiBinaryNotFound,
+    EfiReadFailed,
+    InvalidPe(PeValidationError),
+}
+
+impl core::fmt::Display for DiskImageError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::SessionOpenFailed => write!(f, "Failed to open nested disk image container"),
+            Self::NoBootablePartition => write!(f, "No readable partition found inside disk image"),
+            Self::EfiBinaryNotFound => write!(f, "No compatible .EFI binary found inside disk image"),
+            Self::EfiReadFailed => write!(f, "Failed to read .EFI binary from disk image"),
+            Self::InvalidPe(e) => write!(f, "Disk image EFI validation failed: {}", e),
+        }
+    }
+}
+
 /// Materialized Linux kernel + initrd stream extracted lazily from an ISO or host partition.
 #[derive(Debug, Clone)]
 pub struct LinuxKernelPayload {
@@ -574,9 +605,9 @@ pub fn scan_session_with_extra_dirs(
                             path: img_path,
                         },
                         payload: PayloadKind::DiskImage,
-                        engine: BootEngine::None,
-                        arch: None,
-                        state: EntryState::Discovered,
+                        engine: BootEngine::VirtualBlockEfi,
+                        arch: Some(arch),
+                        state: EntryState::Experimental,
                         fs_identifier: summary.fs_identifier.clone(),
                     });
                 }
@@ -688,4 +719,63 @@ pub fn extract_linux_iso_payload<IO: RimRead>(
         kernel_bytes,
         initrd_bytes,
     })
+}
+
+/// Lazily opens a nested disk image stream (`.img`, `.vhd`, `.qcow2`, `.vdi`, `.vmdk`) using
+/// `DiskSession<'_>`, locates a compatible `.efi` bootloader inside its ESP or readable partitions,
+/// validates the PE/COFF header for `arch`, and materializes ONLY the final `.efi` binary.
+pub fn extract_disk_image_efi_payload<'a>(
+    image_stream: alloc::boxed::Box<dyn RimRead + 'a>,
+    arch: TargetArch,
+) -> Result<DiskImageEfiPayload, DiskImageError> {
+    let mut session = DiskSession::from_read(image_stream, rimdisk::SessionMode::ReadOnly, None)
+        .map_err(|_| DiskImageError::SessionOpenFailed)?;
+    let is_partitioned = session.is_partitioned();
+    let summaries = session
+        .summarize_partitions()
+        .map_err(|_| DiskImageError::NoBootablePartition)?;
+
+    let mut readable_any = false;
+    for summary in summaries {
+        if summary.fs_identifier == "Raw / Unknown" {
+            continue;
+        }
+        let selector = if is_partitioned {
+            Some(summary.index)
+        } else {
+            None
+        };
+        let Ok(mut vfs) = session.open_vfs_read(selector) else {
+            continue;
+        };
+        readable_any = true;
+
+        // Prefer standard EFI boot path or known OS loader inside the disk image.
+        let candidate_path = find_boot_binary(vfs.as_mut(), arch).or_else(|| {
+            search_installed_efi_entries(vfs.as_mut(), 0, selector, &summary.fs_identifier, arch)
+                .into_iter()
+                .find_map(|e| match e.source {
+                    EntrySource::File { path, .. } => Some(path),
+                    _ => None,
+                })
+        });
+
+        if let Some(efi_path) = candidate_path {
+            let bytes = vfs
+                .read_file(&efi_path)
+                .map_err(|_| DiskImageError::EfiReadFailed)?;
+            validate_efi_pe(&bytes, arch).map_err(DiskImageError::InvalidPe)?;
+            return Ok(DiskImageEfiPayload {
+                partition_selector: selector,
+                efi_path,
+                bytes,
+            });
+        }
+    }
+
+    if !readable_any {
+        Err(DiskImageError::NoBootablePartition)
+    } else {
+        Err(DiskImageError::EfiBinaryNotFound)
+    }
 }

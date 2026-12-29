@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-//! Boot engine dispatch for REBOOT 2.0.
+//! Boot engine dispatch for Reboot.
 
+pub mod disk_image;
 pub mod efi;
 pub mod el_torito;
 pub mod linux;
 pub mod virtual_block;
 
 use reboot_core::arch::{PeValidationError, TargetArch};
-use reboot_core::discovery::{ElToritoError, LinuxLoadError};
+use reboot_core::discovery::{DiskImageError, ElToritoError, LinuxLoadError};
 use reboot_core::entries::{BootEngine, BootEntry, EntrySource, PayloadKind};
 use uefi::Handle;
 
@@ -23,6 +24,7 @@ pub enum BootError {
     PartitionOpenFailed,
     IsoOpenFailed,
     ElTorito(ElToritoError),
+    DiskImage(DiskImageError),
     LinuxLoad(LinuxLoadError),
     PeValidation(PeValidationError),
     UefiLoadFailed(uefi::Status),
@@ -38,6 +40,7 @@ impl core::fmt::Display for BootError {
             Self::PartitionOpenFailed => write!(f, "Failed to open host partition VFS"),
             Self::IsoOpenFailed => write!(f, "Failed to open payload file stream"),
             Self::ElTorito(e) => write!(f, "El Torito error: {}", e),
+            Self::DiskImage(e) => write!(f, "Disk image error: {}", e),
             Self::LinuxLoad(e) => write!(f, "Linux EFI Stub error: {}", e),
             Self::PeValidation(e) => write!(f, "PE/COFF validation error: {}", e),
             Self::UefiLoadFailed(s) => write!(f, "UEFI LoadImage failed ({:?})", s),
@@ -166,6 +169,26 @@ pub fn launch_entry(
                 disk.handle,
                 part.offset_bytes,
                 part.size_bytes,
+                parent_handle,
+                arch,
+            )
+        }
+        (
+            BootEngine::VirtualBlockEfi,
+            EntrySource::File {
+                disk_index,
+                partition_selector,
+                path,
+            },
+        ) => {
+            let disk = disks
+                .iter()
+                .find(|d| d.scan.disk_index == *disk_index)
+                .ok_or(BootError::DiskNotFound)?;
+            disk_image::boot_disk_image_file(
+                disk.handle,
+                *partition_selector,
+                path,
                 parent_handle,
                 arch,
             )

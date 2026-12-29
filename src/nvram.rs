@@ -12,10 +12,17 @@ use alloc::vec::Vec;
 use uefi::runtime::{
     VariableAttributes, VariableVendor, get_variable, get_variable_boxed, set_variable,
 };
-use uefi::{CString16, Result, cstr16};
+use uefi::{CString16, Result, Status, cstr16, guid};
 
 /// `EFI_OS_INDICATIONS_BOOT_TO_FW_UI` bit (UEFI Spec 8.5.4).
 const EFI_OS_INDICATIONS_BOOT_TO_FW_UI: u64 = 0x0000_0000_0000_0001;
+
+/// `LOAD_OPTION_ACTIVE` attribute bit in `EFI_LOAD_OPTION`.
+const LOAD_OPTION_ACTIVE: u32 = 0x0000_0001;
+
+/// Vendor GUID for Reboot's own NVRAM state (`RebootLastBoot`, `RebootBootOnce`).
+const REBOOT_NVRAM_VENDOR: VariableVendor =
+    VariableVendor(guid!("7265626f-6f74-4e56-5241-4d5354415445"));
 
 /// Observed firmware Secure Boot status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,4 +212,107 @@ pub fn request_boot_to_firmware_ui() -> Result {
         attrs,
         &updated.to_le_bytes(),
     )
+}
+
+/// Reorders `boot_num` one slot up (`move_up = true`) or down (`move_up = false`) in `BootOrder`.
+/// Returns `Ok(true)` if `BootOrder` was updated, or `Ok(false)` if already at the boundary.
+pub fn move_boot_order_entry(boot_num: u16, move_up: bool) -> Result<bool> {
+    let (order_bytes, attrs) =
+        get_variable_boxed(cstr16!("BootOrder"), &VariableVendor::GLOBAL_VARIABLE)?;
+    let mut order: Vec<u16> = order_bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+
+    let Some(pos) = order.iter().position(|&n| n == boot_num) else {
+        return Ok(false);
+    };
+
+    let target = if move_up {
+        if pos == 0 {
+            return Ok(false);
+        }
+        pos - 1
+    } else {
+        if pos + 1 >= order.len() {
+            return Ok(false);
+        }
+        pos + 1
+    };
+
+    order.swap(pos, target);
+
+    let mut encoded = Vec::with_capacity(order.len() * 2);
+    for num in order {
+        encoded.extend_from_slice(&num.to_le_bytes());
+    }
+
+    set_variable(
+        cstr16!("BootOrder"),
+        &VariableVendor::GLOBAL_VARIABLE,
+        attrs,
+        &encoded,
+    )?;
+    Ok(true)
+}
+
+/// Toggles the `LOAD_OPTION_ACTIVE` bit on a `BootXXXX` NVRAM entry and returns the new active state.
+pub fn toggle_boot_entry_active(boot_num: u16) -> Result<bool> {
+    let var_name = format!("Boot{:04X}", boot_num);
+    let c16_name = CString16::try_from(var_name.as_str())
+        .map_err(|_| uefi::Error::from(Status::INVALID_PARAMETER))?;
+
+    let (data, attrs) = get_variable_boxed(&c16_name, &VariableVendor::GLOBAL_VARIABLE)?;
+    if data.len() < 6 {
+        return Err(uefi::Error::from(Status::COMPROMISED_DATA));
+    }
+
+    let mut updated = data.into_vec();
+    let cur_flags = u32::from_le_bytes([updated[0], updated[1], updated[2], updated[3]]);
+    let new_flags = cur_flags ^ LOAD_OPTION_ACTIVE;
+    updated[0..4].copy_from_slice(&new_flags.to_le_bytes());
+
+    set_variable(&c16_name, &VariableVendor::GLOBAL_VARIABLE, attrs, &updated)?;
+    Ok((new_flags & LOAD_OPTION_ACTIVE) != 0)
+}
+
+/// Reads the label of the last entry launched by Reboot from Reboot's vendor NVRAM namespace.
+pub fn query_last_boot_label() -> Option<String> {
+    let (bytes, _) = get_variable_boxed(cstr16!("RebootLastBoot"), &REBOOT_NVRAM_VENDOR).ok()?;
+    core::str::from_utf8(&bytes)
+        .ok()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// Persists the label of the launched entry into Reboot's vendor NVRAM namespace.
+pub fn save_last_boot_label(label: &str) -> Result {
+    let attrs = VariableAttributes::NON_VOLATILE
+        | VariableAttributes::BOOTSERVICE_ACCESS
+        | VariableAttributes::RUNTIME_ACCESS;
+    set_variable(
+        cstr16!("RebootLastBoot"),
+        &REBOOT_NVRAM_VENDOR,
+        attrs,
+        label.as_bytes(),
+    )
+}
+
+/// Queries whether a previous Boot-Once attempt is still pending (indicating an unconfirmed boot).
+pub fn query_boot_once_pending() -> Option<String> {
+    let (bytes, _) = get_variable_boxed(cstr16!("RebootBootOnce"), &REBOOT_NVRAM_VENDOR).ok()?;
+    core::str::from_utf8(&bytes)
+        .ok()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// Clears the pending Boot-Once marker in Reboot's vendor NVRAM namespace.
+pub fn clear_boot_once_pending() -> Result {
+    let attrs = VariableAttributes::NON_VOLATILE
+        | VariableAttributes::BOOTSERVICE_ACCESS
+        | VariableAttributes::RUNTIME_ACCESS;
+    set_variable(cstr16!("RebootBootOnce"), &REBOOT_NVRAM_VENDOR, attrs, &[])
 }

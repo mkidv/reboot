@@ -193,3 +193,138 @@ fn discovers_and_extracts_host_ext4_linux_kernel_and_matching_initrd() {
         .cmdline
         .contains("root=PARTUUID=12345678-9abc-def0-1122-334455667788 rw"));
 }
+
+#[test]
+fn detects_sibling_live_persistence_files() {
+    use reboot_core::distro::{DistroKind, detect_sibling_persistence_args};
+
+    let meta = rimfs::fat::FatMeta::new_fat32(33 * 1024 * 1024, Some("LIVEUSB")).unwrap();
+    let mut buf = vec![0u8; meta.volume_size_bytes as usize];
+    {
+        let mut io = MemRimIO::new(&mut buf);
+        rimfs::fat::FatFormatter::new(&mut io, &meta)
+            .format(false)
+            .unwrap();
+        let mut tree = FsNode::Container {
+            attr: FileAttributes::new_dir(),
+            children: vec![FsNode::Dir {
+                name: "ISO".to_string(),
+                attr: FileAttributes::new_dir(),
+                children: vec![
+                    FsNode::new_file("ubuntu.iso", vec![0u8; 64]),
+                    FsNode::new_file("casper-rw", vec![0u8; 64]),
+                    FsNode::new_file("debian.iso", vec![0u8; 64]),
+                    FsNode::new_file("persistence.img", vec![0u8; 64]),
+                ],
+            }],
+        };
+        rimfs::fat::FatInjector::new(&mut io, &meta)
+            .unwrap()
+            .inject_tree(&mut tree)
+            .unwrap();
+    }
+
+    let mut session =
+        DiskSession::from_read(Box::new(SliceRimIO::new(&buf)), SessionMode::ReadOnly, None)
+            .unwrap();
+    let mut vfs = session.open_vfs_read(None).unwrap();
+
+    assert_eq!(
+        detect_sibling_persistence_args(vfs.as_mut(), "/ISO/ubuntu.iso", DistroKind::Ubuntu),
+        Some("persistent")
+    );
+    assert_eq!(
+        detect_sibling_persistence_args(vfs.as_mut(), "/ISO/debian.iso", DistroKind::DebianLive),
+        Some("persistence")
+    );
+    assert_eq!(
+        detect_sibling_persistence_args(vfs.as_mut(), "/ISO/ubuntu.iso", DistroKind::Alpine),
+        None
+    );
+}
+
+#[test]
+fn discovers_and_extracts_efi_from_nested_disk_image() {
+    use reboot_core::discovery::extract_disk_image_efi_payload;
+    use reboot_core::entries::EntryState;
+
+    // Minimal valid x86_64 PE/COFF EFI application image
+    let mut fake_efi = vec![0u8; 512];
+    fake_efi[0..2].copy_from_slice(b"MZ");
+    fake_efi[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    fake_efi[0x80..0x84].copy_from_slice(b"PE\0\0");
+    fake_efi[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+    fake_efi[0x98..0x9A].copy_from_slice(&0x020Bu16.to_le_bytes());
+    fake_efi[0xDC..0xDE].copy_from_slice(&10u16.to_le_bytes());
+
+    // Build an inner FAT32 ESP disk image containing /EFI/BOOT/BOOTX64.EFI
+    let inner_meta = rimfs::fat::FatMeta::new_fat32(33 * 1024 * 1024, Some("INNERESP")).unwrap();
+    let mut inner_img = vec![0u8; inner_meta.volume_size_bytes as usize];
+    {
+        let mut io = MemRimIO::new(&mut inner_img);
+        rimfs::fat::FatFormatter::new(&mut io, &inner_meta)
+            .format(false)
+            .unwrap();
+        let mut tree = FsNode::Container {
+            attr: FileAttributes::new_dir(),
+            children: vec![FsNode::Dir {
+                name: "EFI".to_string(),
+                attr: FileAttributes::new_dir(),
+                children: vec![FsNode::Dir {
+                    name: "BOOT".to_string(),
+                    attr: FileAttributes::new_dir(),
+                    children: vec![FsNode::new_file("BOOTX64.EFI", fake_efi.clone())],
+                }],
+            }],
+        };
+        rimfs::fat::FatInjector::new(&mut io, &inner_meta)
+            .unwrap()
+            .inject_tree(&mut tree)
+            .unwrap();
+    }
+
+    // Store the inner disk image inside an outer EXT4 partition at /IMG/rescue.img
+    let outer_meta = rimfs::ext::ExtMeta::new(40 * 1024 * 1024, Some("DATA")).unwrap();
+    let mut outer_buf = vec![0u8; outer_meta.volume_size_bytes as usize];
+    {
+        let mut io = MemRimIO::new(&mut outer_buf);
+        rimfs::ext::ExtFormatter::new(&mut io, &outer_meta)
+            .format(false)
+            .unwrap();
+        let mut tree = FsNode::Container {
+            attr: FileAttributes::new_dir(),
+            children: vec![FsNode::Dir {
+                name: "IMG".to_string(),
+                attr: FileAttributes::new_dir(),
+                children: vec![FsNode::new_file("rescue.img", inner_img)],
+            }],
+        };
+        rimfs::ext::ExtInjector::new(&mut io, &outer_meta)
+            .unwrap()
+            .inject_tree(&mut tree)
+            .unwrap();
+    }
+
+    let mut session = DiskSession::from_read(
+        Box::new(SliceRimIO::new(&outer_buf)),
+        SessionMode::ReadOnly,
+        None,
+    )
+    .unwrap();
+    let scan = scan_session(0, &mut session, TargetArch::X86_64).unwrap();
+    let img_entry = scan
+        .entries
+        .iter()
+        .find(|e| e.label == "/IMG/rescue.img")
+        .expect("expected /IMG/rescue.img entry");
+    assert_eq!(img_entry.payload, PayloadKind::DiskImage);
+    assert_eq!(img_entry.engine, BootEngine::VirtualBlockEfi);
+    assert_eq!(img_entry.state, EntryState::Experimental);
+    assert!(img_entry.is_launchable());
+
+    let mut vfs = session.open_vfs_read(None).unwrap();
+    let img_stream = vfs.open_file("/IMG/rescue.img").unwrap();
+    let extracted = extract_disk_image_efi_payload(img_stream, TargetArch::X86_64).unwrap();
+    assert_eq!(extracted.efi_path, "/EFI/BOOT/BOOTX64.EFI");
+    assert_eq!(extracted.bytes, fake_efi);
+}

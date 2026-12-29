@@ -220,3 +220,67 @@ pub fn detect_linux_iso_profile(
 
     None
 }
+
+/// Checks the host partition VFS for a sibling persistence file next to `iso_path_on_host`
+/// (e.g. `casper-rw`, `persistence.img`, `<iso_stem>.persistence`) and returns the extra
+/// kernel command-line argument to enable live persistence for `distro`.
+pub fn detect_sibling_persistence_args(
+    host_vfs: &mut dyn FsVfs,
+    iso_path_on_host: &str,
+    distro: DistroKind,
+) -> Option<&'static str> {
+    let (dir, filename) = match iso_path_on_host.rfind('/') {
+        Some(0) => ("/", &iso_path_on_host[1..]),
+        Some(pos) => (&iso_path_on_host[..pos], &iso_path_on_host[pos + 1..]),
+        None => ("/", iso_path_on_host),
+    };
+    let stem = filename
+        .strip_suffix(".iso")
+        .or_else(|| filename.strip_suffix(".ISO"))
+        .unwrap_or(filename);
+
+    let join = |name: &str| -> String {
+        if dir == "/" {
+            format!("/{}", name)
+        } else {
+            format!("{}/{}", dir, name)
+        }
+    };
+
+    match distro {
+        DistroKind::Ubuntu => {
+            let candidates = [
+                join("casper-rw"),
+                join("writable"),
+                join(&format!("{}.casper-rw", stem)),
+                join(&format!("{}.persistence", stem)),
+            ];
+            if candidates.iter().any(|p| host_vfs.exists(p)) {
+                return Some("persistent");
+            }
+        }
+        DistroKind::DebianLive => {
+            let candidates = [
+                join("persistence"),
+                join("persistence.img"),
+                join(&format!("{}.persistence", stem)),
+            ];
+            if candidates.iter().any(|p| host_vfs.exists(p)) {
+                return Some("persistence");
+            }
+        }
+        DistroKind::SystemRescue | DistroKind::Arch => {
+            let candidates = [
+                join("cow.img"),
+                join(&format!("{}.cow", stem)),
+                join(&format!("{}.persistence", stem)),
+            ];
+            if candidates.iter().any(|p| host_vfs.exists(p)) {
+                return Some("cow_label=REBOOT_COW");
+            }
+        }
+        _ => {}
+    }
+
+    None
+}

@@ -107,11 +107,21 @@ fn main() -> Status {
 
     let mut disks = uefi_disk::discover_all_disks(arch);
     let mut config = load_reboot_config(&disks);
+    if config.default_entry.is_none() {
+        config.default_entry = nvram::query_last_boot_label();
+    }
     if !config.extra_iso_dirs.is_empty() {
         disks = uefi_disk::discover_all_disks_with_extra_dirs(arch, &config.extra_iso_dirs);
     }
     let mut entries = collect_entries(&disks, &config);
     let mut status_msg: Option<String> = None;
+    if let Some(pending) = nvram::query_boot_once_pending() {
+        let _ = nvram::clear_boot_once_pending();
+        status_msg = Some(format!(
+            "Auto-Rollback: previous Boot-Once '{}' did not confirm",
+            pending
+        ));
+    }
 
     let mut use_gui = match config.ui_mode {
         UiMode::Tui => false,
@@ -158,6 +168,7 @@ fn main() -> Status {
                 extra_cmdline,
             } => {
                 if let Some(entry) = entries.get(entry_index) {
+                    let _ = nvram::save_last_boot_label(&entry.label);
                     println!(
                         "\n[*] Launching \"{}\" via {:?} ({})...",
                         entry.label, entry.engine, entry.fs_identifier

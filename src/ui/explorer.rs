@@ -19,13 +19,14 @@ use reboot_core::rescue::{
     parent_explorer_path, read_file_window,
 };
 use rimdisk::DiskSession;
-use rimfs::core::vfs::{FsVfs, OverwritePolicy};
+use rimfs::core::vfs::{FsVfs, FsVfsMut, OverwritePolicy};
 use uefi::proto::console::text::{Key, ScanCode};
 use uefi::{boot, println, system};
 
 use crate::uefi_disk::{UefiDiscoveredDisk, open_readonly_session, open_sandbox_session};
 
 const VIEWER_WINDOW_BYTES: usize = 4096;
+const MAX_EDITOR_FILE_BYTES: u64 = 64 * 1024;
 const PAGE_ROWS: usize = 16;
 
 fn clear_screen() {
@@ -127,11 +128,10 @@ pub fn run_explorer(disks: &[UefiDiscoveredDisk]) {
                                 src_disk_handle: disk.handle,
                                 src_selector: *selector,
                             };
-                            browse_session_partition(
+                            browse_session_partition_sandbox(
                                 &mut session,
                                 *selector,
                                 &breadcrumb,
-                                0,
                                 Some(&copy_ctx),
                             );
                             let _ = session.discard_sandbox();
@@ -334,6 +334,302 @@ fn run_verified_copy_to_sandbox(ctx: &CopySourceCtx<'_>, src_path: &str) {
                 let _ = wait_for_key();
                 return;
             }
+            _ => {}
+        }
+    }
+}
+
+/// Opens a partition in CoW Sandbox writable mode (`FsVfsMut`) so files can be edited in RAM.
+/// Falls back to read-only browsing for immutable filesystems (ISO9660, TAR, ZIP).
+fn browse_session_partition_sandbox(
+    session: &mut DiskSession<'_>,
+    partition: Option<usize>,
+    breadcrumb: &str,
+    copy_ctx: Option<&CopySourceCtx<'_>>,
+) {
+    if let Ok(mut vfs_mut) = session.open_vfs_mut(partition) {
+        let fs_id = vfs_mut.identifier().to_string();
+        let title = format!("{} ({})", breadcrumb, fs_id);
+        browse_vfs_sandbox(&mut *vfs_mut, &title, copy_ctx);
+        return;
+    }
+    browse_session_partition(session, partition, breadcrumb, 0, copy_ctx);
+}
+
+/// Interactive CoW Sandbox directory browser supporting `[E]` inline text editing in RAM.
+fn browse_vfs_sandbox(
+    vfs: &mut dyn FsVfsMut,
+    title: &str,
+    copy_ctx: Option<&CopySourceCtx<'_>>,
+) {
+    let mut cwd = "/".to_string();
+    let mut selected = 0usize;
+    let mut scroll = 0usize;
+    let mut status_msg: Option<String> = None;
+
+    loop {
+        let entries = match list_dir_entries(vfs, &cwd) {
+            Ok(list) => list,
+            Err(e) => {
+                clear_screen();
+                println!("=== RIM Explorer [SANDBOX CoW]: {} ===", title);
+                println!("Path: {}", cwd);
+                println!("Error reading directory: {:?}", e);
+                println!("\nPress any key to go back...");
+                let _ = wait_for_key();
+                if let Some(parent) = parent_explorer_path(&cwd) {
+                    cwd = parent;
+                    selected = 0;
+                    scroll = 0;
+                    continue;
+                } else {
+                    return;
+                }
+            }
+        };
+
+        if selected >= entries.len() && !entries.is_empty() {
+            selected = entries.len() - 1;
+        }
+        if selected < scroll {
+            scroll = selected;
+        } else if selected >= scroll + PAGE_ROWS {
+            scroll = selected + 1 - PAGE_ROWS;
+        }
+
+        clear_screen();
+        println!("============================================================");
+        println!("  RIM Explorer [SANDBOX CoW - RAM only] | {}", title);
+        println!("  Path: {}", cwd);
+        println!("============================================================");
+
+        if entries.is_empty() {
+            println!("  <empty directory>");
+        } else {
+            let end = (scroll + PAGE_ROWS).min(entries.len());
+            for (idx, entry) in entries.iter().enumerate().take(end).skip(scroll) {
+                let marker = if idx == selected { ">" } else { " " };
+                let kind = if entry.stat.is_dir() {
+                    "[DIR ]"
+                } else if entry.stat.is_symlink() {
+                    "[LINK]"
+                } else {
+                    "[FILE]"
+                };
+                let size_str = match entry.stat.size {
+                    Some(sz) => format_size_human(sz),
+                    None => String::new(),
+                };
+                println!(" {} {} {:>9}  {}", marker, kind, size_str, entry.name);
+            }
+        }
+
+        if let Some(ref msg) = status_msg {
+            println!("------------------------------------------------------------");
+            println!("  Status: {}", msg);
+        }
+
+        println!("------------------------------------------------------------");
+        println!(" [Up/Down] Move  [Enter] Open/View  [E] Edit Text (CoW)  [Y] Copy  [Bksp] Up  [Esc] Exit");
+
+        match wait_for_key() {
+            Some(Key::Special(ScanCode::UP)) => selected = selected.saturating_sub(1),
+            Some(Key::Special(ScanCode::DOWN)) => {
+                if selected + 1 < entries.len() {
+                    selected += 1;
+                }
+            }
+            Some(Key::Special(ScanCode::ESCAPE)) => return,
+            Some(Key::Printable(c)) => match char::from(c) {
+                'q' | 'Q' => return,
+                'k' => selected = selected.saturating_sub(1),
+                'j' => {
+                    if selected + 1 < entries.len() {
+                        selected += 1;
+                    }
+                }
+                'e' | 'E' => {
+                    if let Some(entry) = entries.get(selected)
+                        && entry.stat.is_file()
+                    {
+                        let target_path = join_explorer_path(&cwd, &entry.name);
+                        let sz = entry.stat.size.unwrap_or(0);
+                        if sz > MAX_EDITOR_FILE_BYTES {
+                            status_msg = Some(format!(
+                                "File too large for inline editor ({} > 64 KiB)",
+                                format_size_human(sz)
+                            ));
+                        } else {
+                            status_msg = Some(edit_text_file_in_sandbox(vfs, &target_path));
+                        }
+                    }
+                }
+                'y' | 'Y' => {
+                    if let (Some(ctx), Some(entry)) = (copy_ctx, entries.get(selected))
+                        && entry.stat.is_file()
+                    {
+                        let target_path = join_explorer_path(&cwd, &entry.name);
+                        run_verified_copy_to_sandbox(ctx, &target_path);
+                    }
+                }
+                '\x08' => {
+                    if let Some(parent) = parent_explorer_path(&cwd) {
+                        cwd = parent;
+                        selected = 0;
+                        scroll = 0;
+                    } else {
+                        return;
+                    }
+                }
+                '\r' | '\n' => {
+                    if let Some(entry) = entries.get(selected) {
+                        let target_path = join_explorer_path(&cwd, &entry.name);
+                        if entry.stat.is_dir() {
+                            cwd = target_path;
+                            selected = 0;
+                            scroll = 0;
+                        } else {
+                            view_file_windowed(vfs, &target_path, entry.stat.size.unwrap_or(0));
+                        }
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+/// Line-oriented interactive text editor writing exclusively into the CoW Sandbox RAM overlay.
+fn edit_text_file_in_sandbox(vfs: &mut dyn FsVfsMut, path: &str) -> String {
+    let raw = match vfs.read_file(path) {
+        Ok(b) => b,
+        Err(e) => return format!("Failed to read {}: {:?}", path, e),
+    };
+    let Ok(text) = core::str::from_utf8(&raw) else {
+        return format!("{} is binary (not valid UTF-8)", path);
+    };
+
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let mut sel = 0usize;
+    let mut scroll = 0usize;
+    let mut modified = false;
+
+    loop {
+        if sel >= lines.len() {
+            sel = lines.len().saturating_sub(1);
+        }
+        if sel < scroll {
+            scroll = sel;
+        } else if sel >= scroll + PAGE_ROWS {
+            scroll = sel + 1 - PAGE_ROWS;
+        }
+
+        clear_screen();
+        println!("============================================================");
+        println!(
+            "  CoW Sandbox Editor: {}{}",
+            path,
+            if modified { " [MODIFIED]" } else { "" }
+        );
+        println!("============================================================");
+        let end = (scroll + PAGE_ROWS).min(lines.len());
+        for (idx, line) in lines.iter().enumerate().take(end).skip(scroll) {
+            let marker = if idx == sel { ">" } else { " " };
+            let clipped: String = line.chars().take(70).collect();
+            println!(" {} {:>3} | {}", marker, idx + 1, clipped);
+        }
+        println!("------------------------------------------------------------");
+        println!(" [Up/Down] Line  [Enter] Edit Line  [A] Add Line  [D] Delete");
+        println!(" [W] Save to CoW Sandbox (RAM only)  [Esc] Discard & Back");
+
+        match wait_for_key() {
+            Some(Key::Special(ScanCode::UP)) => sel = sel.saturating_sub(1),
+            Some(Key::Special(ScanCode::DOWN)) => {
+                if sel + 1 < lines.len() {
+                    sel += 1;
+                }
+            }
+            Some(Key::Special(ScanCode::ESCAPE)) => {
+                return String::from("Editor closed without saving");
+            }
+            Some(Key::Printable(c)) => match char::from(c) {
+                'a' | 'A' => {
+                    let insert_at = (sel + 1).min(lines.len());
+                    lines.insert(insert_at, String::new());
+                    sel = insert_at;
+                    modified = true;
+                }
+                'd' | 'D' => {
+                    if lines.len() > 1 {
+                        lines.remove(sel);
+                        if sel >= lines.len() {
+                            sel = lines.len() - 1;
+                        }
+                        modified = true;
+                    } else {
+                        lines[0].clear();
+                        modified = true;
+                    }
+                }
+                'w' | 'W' => {
+                    let mut out = String::new();
+                    for (i, line) in lines.iter().enumerate() {
+                        if i > 0 {
+                            out.push('\n');
+                        }
+                        out.push_str(line);
+                    }
+                    out.push('\n');
+                    let mut reader = rimio::SliceRimIO::new(out.as_bytes());
+                    let attrs = rimfs::core::resolver::FileAttributes::new_file();
+                    return match vfs.write_file(path, &mut reader, out.len() as u64, &attrs, true) {
+                        Ok(()) => format!(
+                            "Saved {} ({} bytes) in CoW Sandbox RAM (physical disk untouched)",
+                            path,
+                            out.len()
+                        ),
+                        Err(e) => format!("Failed to save {} in Sandbox: {:?}", path, e),
+                    };
+                }
+                '\r' | '\n' => {
+                    if let Some(edited) = prompt_edit_line(sel + 1, &lines[sel]) {
+                        lines[sel] = edited;
+                        modified = true;
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+fn prompt_edit_line(line_num: usize, initial: &str) -> Option<String> {
+    let mut buf = String::from(initial);
+    loop {
+        clear_screen();
+        println!("============================================================");
+        println!("  Edit Line {} (Enter = accept, Esc = cancel)", line_num);
+        println!("============================================================");
+        println!("  > {}_", buf);
+        match wait_for_key() {
+            Some(Key::Special(ScanCode::ESCAPE)) => return None,
+            Some(Key::Printable(c)) => match char::from(c) {
+                '\r' | '\n' => return Some(buf),
+                '\x08' => {
+                    buf.pop();
+                }
+                ch if (0x20..=0x7E).contains(&(ch as u32)) => {
+                    if buf.len() < 240 {
+                        buf.push(ch);
+                    }
+                }
+                _ => {}
+            },
             _ => {}
         }
     }

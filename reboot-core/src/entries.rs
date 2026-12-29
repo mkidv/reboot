@@ -98,6 +98,7 @@ pub enum BootEngine {
     DirectEfi,
     LinuxEfiStub,
     ElToritoEfi,
+    VirtualBlockEfi,
     None,
 }
 

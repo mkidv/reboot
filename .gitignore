@@ -7,3 +7,5 @@
 *.iso
 /layout/ISO/
 /layout/EFI/
+/keys/
+*.signed.efi

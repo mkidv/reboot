@@ -14,8 +14,9 @@ use uefi::runtime::ResetType;
 use uefi::{Status, boot, println, system};
 
 use crate::nvram::{
-    SecureBootStatus, list_boot_order_entries, query_boot_current, query_boot_next,
-    request_boot_to_firmware_ui, set_boot_next, supports_boot_to_firmware_ui,
+    SecureBootStatus, list_boot_order_entries, move_boot_order_entry, query_boot_current,
+    query_boot_next, request_boot_to_firmware_ui, set_boot_next, supports_boot_to_firmware_ui,
+    toggle_boot_entry_active,
 };
 
 fn clear_screen() {
@@ -102,9 +103,9 @@ pub fn run_firmware_panel(arch: TargetArch, secure_boot: SecureBootStatus) {
 
         println!("------------------------------------------------------------");
         #[cfg(feature = "provisioning")]
-        println!(" [Up/Down] Select  [B] BootNext  [U] UEFI Setup  [I] Install REBOOT");
+        println!(" [Up/Down] Select  [B] BootNext  [+/-] Reorder  [A] Active  [U] Setup  [I] Install");
         #[cfg(not(feature = "provisioning"))]
-        println!(" [Up/Down] Select  [B] Set BootNext (Boot-Once)  [U] UEFI Setup");
+        println!(" [Up/Down] Select  [B] BootNext  [+/-] Reorder  [A] Active  [U] UEFI Setup");
         println!(" [F12] Reboot  [F10] Poweroff  [Esc/Q] Back to Menu");
 
         match wait_for_key() {
@@ -145,6 +146,87 @@ pub fn run_firmware_panel(arch: TargetArch, secure_boot: SecureBootStatus) {
                                 }
                                 Err(err) => {
                                     status_msg = Some(format!("Failed to set BootNext: {:?}", err));
+                                }
+                            }
+                        }
+                    }
+                }
+                '+' | '=' => {
+                    if let Some(e) = entries.get(selected) {
+                        let prompt = format!(
+                            "Move Boot{:04X} ({}) UP in UEFI BootOrder?",
+                            e.number, e.description
+                        );
+                        if confirm_action(&prompt) {
+                            match move_boot_order_entry(e.number, true) {
+                                Ok(true) => {
+                                    selected = selected.saturating_sub(1);
+                                    status_msg = Some(format!(
+                                        "Moved Boot{:04X} up in BootOrder.",
+                                        e.number
+                                    ));
+                                }
+                                Ok(false) => {
+                                    status_msg = Some(String::from("Already at top of BootOrder."));
+                                }
+                                Err(err) => {
+                                    status_msg =
+                                        Some(format!("Failed to reorder BootOrder: {:?}", err));
+                                }
+                            }
+                        }
+                    }
+                }
+                '-' => {
+                    if let Some(e) = entries.get(selected) {
+                        let prompt = format!(
+                            "Move Boot{:04X} ({}) DOWN in UEFI BootOrder?",
+                            e.number, e.description
+                        );
+                        if confirm_action(&prompt) {
+                            match move_boot_order_entry(e.number, false) {
+                                Ok(true) => {
+                                    if selected + 1 < entries.len() {
+                                        selected += 1;
+                                    }
+                                    status_msg = Some(format!(
+                                        "Moved Boot{:04X} down in BootOrder.",
+                                        e.number
+                                    ));
+                                }
+                                Ok(false) => {
+                                    status_msg =
+                                        Some(String::from("Already at bottom of BootOrder."));
+                                }
+                                Err(err) => {
+                                    status_msg =
+                                        Some(format!("Failed to reorder BootOrder: {:?}", err));
+                                }
+                            }
+                        }
+                    }
+                }
+                'a' | 'A' => {
+                    if let Some(e) = entries.get(selected) {
+                        let action_str = if e.active { "DISABLE" } else { "ENABLE" };
+                        let prompt = format!(
+                            "{} UEFI boot entry Boot{:04X} ({})?",
+                            action_str, e.number, e.description
+                        );
+                        if confirm_action(&prompt) {
+                            match toggle_boot_entry_active(e.number) {
+                                Ok(now_active) => {
+                                    status_msg = Some(format!(
+                                        "Boot{:04X} is now {}.",
+                                        e.number,
+                                        if now_active { "ACTIVE" } else { "DISABLED" }
+                                    ));
+                                }
+                                Err(err) => {
+                                    status_msg = Some(format!(
+                                        "Failed to toggle Boot{:04X}: {:?}",
+                                        e.number, err
+                                    ));
                                 }
                             }
                         }

@@ -12,7 +12,7 @@ use reboot_core::arch::TargetArch;
 use reboot_core::discovery::{
     LinuxLoadError, extract_el_torito_efi_payload, extract_linux_iso_payload,
 };
-use reboot_core::distro::HostMediaId;
+use reboot_core::distro::{HostMediaId, detect_sibling_persistence_args};
 use rimio::{BoundedRimIO, UefiRimIO};
 use uefi::{Handle, println};
 
@@ -47,6 +47,15 @@ pub fn boot_iso_file(
 
         match extract_linux_iso_payload(iso_stream, iso_path, host_media, arch) {
             Ok(mut linux_payload) => {
+                if let Some(persist_arg) = detect_sibling_persistence_args(
+                    vfs.as_mut(),
+                    iso_path,
+                    linux_payload.spec.distro,
+                ) {
+                    linux_payload.spec.cmdline.push(' ');
+                    linux_payload.spec.cmdline.push_str(persist_arg);
+                    println!("      -> Detected sibling persistence: {}", persist_arg);
+                }
                 if let Some(extra) = extra_cmdline
                     && !extra.is_empty()
                 {

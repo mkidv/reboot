@@ -283,15 +283,26 @@ pub fn update_existing_esp<IO: RimIO>(
     })
 }
 
-/// Auto-discovers locally built `reboot.efi` binaries under `target/<arch>/release/reboot.efi`.
+/// Auto-discovers locally built `reboot.efi` binaries relative to both the current working
+/// directory and the executable's own directory (works even when launched from `C:\Windows\System32`
+/// in an elevated Administrator terminal or by double-clicking `reboot-installer.exe`).
 pub fn detect_default_efi_binary(target_triple: &str) -> Option<PathBuf> {
-    let candidates = [
-        Path::new("target")
-            .join(target_triple)
-            .join("release/reboot.efi"),
-        Path::new("../../target")
-            .join(target_triple)
-            .join("release/reboot.efi"),
-    ];
+    let rel = Path::new("target")
+        .join(target_triple)
+        .join("release/reboot.efi");
+    let mut candidates = vec![rel.clone(), Path::new("../..").join(&rel)];
+
+    if let Ok(exe) = std::env::current_exe() {
+        let colocated = match target_triple {
+            "x86_64-unknown-uefi" => "BOOTX64.EFI",
+            "aarch64-unknown-uefi" => "BOOTAA64.EFI",
+            _ => "reboot.efi",
+        };
+        for ancestor in exe.ancestors().skip(1).take(6) {
+            candidates.push(ancestor.join(&rel));
+            candidates.push(ancestor.join(colocated));
+        }
+    }
+
     candidates.into_iter().find(|p| p.is_file())
 }

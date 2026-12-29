@@ -17,7 +17,7 @@ use rimio::prelude::FileRimIO;
 
 fn print_usage() {
     println!(
-        r#"reboot-installer 0.5.0 -- Pure-Rust USB/Disk Installer for Reboot (RIM 0.12.1)
+        r#"reboot-installer 0.5.0 -- Pure-Rust USB/Disk Installer for Reboot (RIM 0.12.2)
 
 USAGE:
   reboot-installer           (launches interactive ratatui TUI wizard)

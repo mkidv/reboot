@@ -377,7 +377,7 @@ fn draw_ui(frame: &mut Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw("| Powered by "),
-        Span::styled("RIM 0.12.1", Style::default().fg(Color::Green)),
+        Span::styled("RIM 0.12.2", Style::default().fg(Color::Green)),
         Span::raw(" | Pure OS Kernel Syscalls"),
     ]))
     .block(

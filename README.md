@@ -22,7 +22,7 @@ The project is split into a firmware-independent core (fully unit- and integrati
 |---|---|
 | **[`reboot-core`](reboot-core)** | `no_std + alloc` core library (`cargo test -p reboot-core --features std`): architecture rules & PE/COFF validation, `DiskSession` discovery, Linux distro profiles & GPT `PARTUUID` formatting, `reboot.toml` parser, bounded LRU `HttpRangeRimRead`, and read-only/sandbox rescue helpers. |
 | **[`src/`](src)** | Dual-arch UEFI 0.40 runtime (`x86_64-unknown-uefi` & `aarch64-unknown-uefi`): non-destructive `BlockIO` bridge, Direct EFI/UKI loader, Direct Linux EFI Stub (`EFI_LOAD_FILE2_PROTOCOL`), El Torito lazy loader, Virtual UEFI `BlockIO`, `EFI_HTTP_PROTOCOL` Range transport, NVRAM manager, GOP GUI, serial TUI, and RIM Explorer. |
-| **[`tools/reboot-installer`](tools/reboot-installer)** | Cross-platform pure-Rust USB/disk installer and non-destructive ESP updater (`list`, `install`, `update`) powered by `rimhost::devices`, `rimgen`, and `rimdisk` 0.12.1. |
+| **[`tools/reboot-installer`](tools/reboot-installer)** | Cross-platform pure-Rust USB/disk installer and non-destructive ESP updater (`list`, `install`, `update`) powered by `rimhost::devices`, `rimgen`, and `rimdisk` 0.12.2. |
 | **[`tools/mktestdisk`](tools/mktestdisk)** | Reproducible GPT test disk generator powered by RIM 0.12.0 (EXT4 minimal El Torito fixture or streaming ExFAT real-ISO disk). |
 | **[`tools/test-stub`](tools/test-stub)** | Minimal `no_std` UEFI marker executable (`REBOOT ISO TEST OK`) for automated QEMU/OVMF verification. |
 | **[`tools/run_qemu.ps1`](tools/run_qemu.ps1)** | Zero-Admin, zero-`Mount-VHD` build & QEMU/OVMF launcher (`-Gui` with `virtio-vga` or headless `-vga none` serial TUI). |

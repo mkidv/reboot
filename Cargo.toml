@@ -21,10 +21,10 @@ reboot-core = { path = "reboot-core", default-features = false }
 uefi = { version = "0.40.0", default-features = false, features = ["alloc"] }
 uefi-raw = { version = "0.16.0", default-features = false }
 log = "0.4"
-rimio = { version = "0.12.0", default-features = false, features = ["alloc", "uefi"] }
-rimdisk = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
-rimfs = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
-rimgen = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs"], optional = true }
+rimio = { version = "0.12.2", default-features = false, features = ["alloc", "uefi"] }
+rimdisk = { version = "0.12.2", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
+rimfs = { version = "0.12.2", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
+rimgen = { version = "0.12.2", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs"], optional = true }
 
 [profile.release]
 opt-level = "s"

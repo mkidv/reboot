@@ -6,12 +6,12 @@
 //! with instant filter (`/`), temporary cmdline editing (`E`), hot-plug rescan (`R`),
 //! RIM Explorer (`F2` / `X`), and configurable auto-boot countdown.
 
+use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 
 use reboot_core::arch::TargetArch;
 use reboot_core::config::RebootConfig;
-use reboot_core::entries::BootEntry;
+use reboot_core::entries::{BootEntry, KernelGroupKey, build_display_rows};
 use uefi::boot::{EventType, TimerTrigger, Tpl};
 use uefi::proto::console::text::{Key, ScanCode};
 use uefi::{boot, println, system};
@@ -143,6 +143,7 @@ pub fn run_main_menu(
     let mut selected_filtered = default_idx;
     let mut filter = String::new();
     let mut filter_mode = false;
+    let mut expanded_groups: BTreeSet<KernelGroupKey> = BTreeSet::new();
     let mut extra_cmdline = config.extra_cmdline.clone();
     let mut remaining_secs = if entries.get(default_idx).is_some_and(|e| e.is_launchable()) {
         config.timeout_seconds
@@ -165,15 +166,10 @@ pub fn run_main_menu(
         / 1024;
 
     loop {
-        let filtered: Vec<usize> = entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.matches_filter(&filter))
-            .map(|(i, _)| i)
-            .collect();
+        let rows = build_display_rows(entries, &filter, &expanded_groups);
 
-        if selected_filtered >= filtered.len() && !filtered.is_empty() {
-            selected_filtered = filtered.len() - 1;
+        if selected_filtered >= rows.len() && !rows.is_empty() {
+            selected_filtered = rows.len() - 1;
         }
 
         clear_screen();
@@ -189,25 +185,44 @@ pub fn run_main_menu(
 
         if filter_mode || !filter.is_empty() {
             let cursor = if filter_mode { "_" } else { "" };
-            println!("  Filter: /{}{}  ({} match)", filter, cursor, filtered.len());
+            println!("  Filter: /{}{}  ({} match)", filter, cursor, rows.len());
             println!("------------------------------------------------------------");
         }
 
-        if filtered.is_empty() {
+        if rows.is_empty() {
             println!("  <no matching boot entries -- press F2/X for RIM Explorer>");
         } else {
-            for (vis_idx, &entry_idx) in filtered.iter().enumerate().take(14) {
-                let e = &entries[entry_idx];
+            for (vis_idx, row) in rows.iter().enumerate().take(14) {
+                let e = &entries[row.entry_index];
                 let marker = if vis_idx == selected_filtered { ">" } else { " " };
                 let launch_tag = if e.is_launchable() { "BOOT" } else { "EXPL" };
-                println!(
-                    " {} [{}] {:<6} {:<4} {}",
-                    marker,
-                    e.category().badge(),
-                    e.fs_identifier,
-                    launch_tag,
-                    e.label
-                );
+                if row.is_group_child {
+                    println!(
+                        " {}   |- {:<6} {:<4} {}",
+                        marker, e.fs_identifier, launch_tag, e.label
+                    );
+                } else if row.hidden_siblings > 0 {
+                    let fold = if row.is_expanded { "[-]" } else { "[+]" };
+                    println!(
+                        " {} [{}] {:<6} {:<4} {} {} ({} more ->)",
+                        marker,
+                        e.category().badge(),
+                        e.fs_identifier,
+                        launch_tag,
+                        e.label,
+                        fold,
+                        row.hidden_siblings
+                    );
+                } else {
+                    println!(
+                        " {} [{}] {:<6} {:<4} {}",
+                        marker,
+                        e.category().badge(),
+                        e.fs_identifier,
+                        launch_tag,
+                        e.label
+                    );
+                }
             }
         }
 
@@ -235,9 +250,9 @@ pub fn run_main_menu(
                 // Timer tick elapsed without keypress
                 if let Some(secs) = remaining_secs {
                     if secs <= 1 {
-                        let target = filtered
+                        let target = rows
                             .get(selected_filtered)
-                            .copied()
+                            .map(|r| r.entry_index)
                             .unwrap_or(default_idx);
                         return MenuAction::Launch {
                             entry_index: target,
@@ -280,8 +295,22 @@ pub fn run_main_menu(
                         selected_filtered = selected_filtered.saturating_sub(1);
                     }
                     Key::Special(ScanCode::DOWN) => {
-                        if selected_filtered + 1 < filtered.len() {
+                        if selected_filtered + 1 < rows.len() {
                             selected_filtered += 1;
+                        }
+                    }
+                    Key::Special(ScanCode::RIGHT) => {
+                        if let Some(row) = rows.get(selected_filtered)
+                            && let Some(key) = row.group_key
+                        {
+                            expanded_groups.insert(key);
+                        }
+                    }
+                    Key::Special(ScanCode::LEFT) => {
+                        if let Some(row) = rows.get(selected_filtered)
+                            && let Some(key) = row.group_key
+                        {
+                            expanded_groups.remove(&key);
                         }
                     }
                     Key::Special(ScanCode::FUNCTION_2) => return MenuAction::OpenExplorer,
@@ -291,7 +320,7 @@ pub fn run_main_menu(
                     Key::Printable(c) => match char::from(c) {
                         'k' => selected_filtered = selected_filtered.saturating_sub(1),
                         'j' => {
-                            if selected_filtered + 1 < filtered.len() {
+                            if selected_filtered + 1 < rows.len() {
                                 selected_filtered += 1;
                             }
                         }
@@ -317,7 +346,8 @@ pub fn run_main_menu(
                             }
                         }
                         '\r' | '\n' => {
-                            if let Some(&entry_index) = filtered.get(selected_filtered) {
+                            if let Some(row) = rows.get(selected_filtered) {
+                                let entry_index = row.entry_index;
                                 if entries[entry_index].is_launchable() {
                                     return MenuAction::Launch {
                                         entry_index,

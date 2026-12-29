@@ -132,3 +132,48 @@ fn boot_entry_categories_and_case_insensitive_filter() {
     assert!(iso.matches_filter("exfat"));
     assert!(!iso.matches_filter("ubuntu"));
 }
+
+#[test]
+fn collapses_and_expands_multiple_linux_kernels_on_same_partition() {
+    use std::collections::BTreeSet;
+    use reboot_core::entries::{KernelGroupKey, build_display_rows};
+
+    let make_kernel = |name: &str| BootEntry {
+        label: format!("Linux Kernel: {}", name),
+        source: EntrySource::File {
+            disk_index: 0,
+            partition_selector: Some(2),
+            path: format!("/boot/{}", name),
+        },
+        payload: PayloadKind::LinuxKernel,
+        engine: BootEngine::LinuxEfiStub,
+        arch: None,
+        state: EntryState::Compatible,
+        fs_identifier: "EXT4".to_string(),
+    };
+
+    let entries = vec![
+        make_kernel("vmlinuz-6.12"),
+        make_kernel("vmlinuz-6.11"),
+        make_kernel("vmlinuz-lts"),
+    ];
+
+    let mut expanded = BTreeSet::new();
+    let collapsed_rows = build_display_rows(&entries, "", &expanded);
+    assert_eq!(collapsed_rows.len(), 1);
+    assert_eq!(collapsed_rows[0].entry_index, 0);
+    assert_eq!(collapsed_rows[0].hidden_siblings, 2);
+    assert!(!collapsed_rows[0].is_expanded);
+
+    let key = KernelGroupKey {
+        disk_index: 0,
+        partition_selector: Some(2),
+    };
+    expanded.insert(key);
+    let expanded_rows = build_display_rows(&entries, "", &expanded);
+    assert_eq!(expanded_rows.len(), 3);
+    assert!(!expanded_rows[0].is_group_child);
+    assert!(expanded_rows[0].is_expanded);
+    assert!(expanded_rows[1].is_group_child);
+    assert!(expanded_rows[2].is_group_child);
+}

@@ -163,6 +163,63 @@ fn is_disk_image_file(name: &str) -> bool {
         || lower.ends_with(".vmdk")
 }
 
+fn is_wim_file(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".wim")
+}
+
+/// 8-byte Windows Imaging Format (`WIM`) file signature (`"MSWIM\0\0\0"`).
+pub const WIM_MAGIC: &[u8; 8] = b"MSWIM\0\0\0";
+
+/// Validates a `.wim` file header lazily by reading ONLY its first 8 bytes (zero whole-file buffering).
+pub fn validate_wim_header(vfs: &mut dyn FsVfs, wim_path: &str) -> bool {
+    let Ok(mut stream) = vfs.open_file(wim_path) else {
+        return false;
+    };
+    let mut magic = [0u8; 8];
+    stream.read_at(0, &mut magic).is_ok() && &magic == WIM_MAGIC
+}
+
+/// Non-recursive scan of standard Windows `.wim` / WinPE locations (`/sources/boot.wim`, `/WIM`, `/wim`).
+pub fn search_windows_wim_entries(
+    vfs: &mut dyn FsVfs,
+    disk_index: usize,
+    partition_selector: Option<usize>,
+    fs_identifier: &str,
+    arch: TargetArch,
+) -> Vec<BootEntry> {
+    let mut entries = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for dir in ["/sources", "/SOURCES", "/WIM", "/wim"] {
+        let Ok(files) = vfs.read_dir(dir) else {
+            continue;
+        };
+        for file in files {
+            if !is_wim_file(&file) {
+                continue;
+            }
+            let path = format!("{}/{}", dir, file);
+            if seen.insert(path.to_ascii_lowercase()) {
+                entries.push(BootEntry {
+                    label: format!("Windows WIM: {}", path),
+                    source: EntrySource::File {
+                        disk_index,
+                        partition_selector,
+                        path,
+                    },
+                    payload: PayloadKind::WinPe,
+                    engine: BootEngine::WindowsWim,
+                    arch: Some(arch),
+                    state: EntryState::Experimental,
+                    fs_identifier: fs_identifier.to_string(),
+                });
+            }
+        }
+    }
+
+    entries
+}
+
 /// Non-recursive scan of standard ISO locations (`/`, `/ISO`, `/ISOS`, `/boot`, etc.)
 /// plus any caller-provided `extra_dirs` (e.g. from `reboot.toml`).
 ///
@@ -589,6 +646,15 @@ pub fn scan_session_with_extra_dirs(
 
                 // Direct host Linux kernels (/boot/vmlinuz*)
                 entries.extend(search_host_linux_kernels(
+                    vfs.as_mut(),
+                    disk_index,
+                    selector,
+                    &summary.fs_identifier,
+                    arch,
+                ));
+
+                // Windows Setup / WinPE images (/sources/*.wim, /WIM/*.wim)
+                entries.extend(search_windows_wim_entries(
                     vfs.as_mut(),
                     disk_index,
                     selector,

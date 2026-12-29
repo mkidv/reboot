@@ -328,3 +328,51 @@ fn discovers_and_extracts_efi_from_nested_disk_image() {
     assert_eq!(extracted.efi_path, "/EFI/BOOT/BOOTX64.EFI");
     assert_eq!(extracted.bytes, fake_efi);
 }
+
+#[test]
+fn discovers_windows_wim_and_validates_mswim_magic_lazily() {
+    use reboot_core::discovery::{WIM_MAGIC, validate_wim_header};
+    use reboot_core::entries::EntryState;
+
+    let mut valid_wim = vec![0u8; 256];
+    valid_wim[..8].copy_from_slice(WIM_MAGIC);
+
+    let meta = rimfs::fat::FatMeta::new_fat32(33 * 1024 * 1024, Some("WINPE")).unwrap();
+    let mut buf = vec![0u8; meta.volume_size_bytes as usize];
+    {
+        let mut io = MemRimIO::new(&mut buf);
+        rimfs::fat::FatFormatter::new(&mut io, &meta)
+            .format(false)
+            .unwrap();
+        let mut tree = FsNode::Container {
+            attr: FileAttributes::new_dir(),
+            children: vec![FsNode::Dir {
+                name: "sources".to_string(),
+                attr: FileAttributes::new_dir(),
+                children: vec![
+                    FsNode::new_file("boot.wim", valid_wim),
+                    FsNode::new_file("broken.wim", b"NOTAWIM!".to_vec()),
+                ],
+            }],
+        };
+        rimfs::fat::FatInjector::new(&mut io, &meta)
+            .unwrap()
+            .inject_tree(&mut tree)
+            .unwrap();
+    }
+
+    let mut session =
+        DiskSession::from_read(Box::new(SliceRimIO::new(&buf)), SessionMode::ReadOnly, None)
+            .unwrap();
+    let scan = scan_session(0, &mut session, TargetArch::X86_64).unwrap();
+    assert!(scan.entries.iter().any(|e| {
+        e.label == "Windows WIM: /sources/boot.wim"
+            && e.payload == PayloadKind::WinPe
+            && e.engine == BootEngine::WindowsWim
+            && e.state == EntryState::Experimental
+    }));
+
+    let mut vfs = session.open_vfs_read(None).unwrap();
+    assert!(validate_wim_header(vfs.as_mut(), "/sources/boot.wim"));
+    assert!(!validate_wim_header(vfs.as_mut(), "/sources/broken.wim"));
+}

@@ -4,6 +4,23 @@ All notable changes to the **Reboot** project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+*   **Disk Image Boot & VirtualBlock (`src/boot/disk_image.rs`, `reboot-core/src/discovery.rs`)**:
+    *   Add `BootEngine::VirtualBlockEfi` and lazy `extract_disk_image_efi_payload` to boot `.img`, `.vhd`, `.qcow2`, `.vdi`, and `.vmdk` containers via `DiskSession<'_>` + `VirtualBlockGuard` without buffering the image in RAM.
+*   **Windows WIM Boot (`src/boot/windows.rs`, `reboot-core/src/discovery.rs`)**:
+    *   Add experimental `BootEngine::WindowsWim` discovery (`/sources/*.wim`, `/WIM/*.wim`), lazy 8-byte `MSWIM\0\0\0` header validation, and `bootmgfw.efi` chainloading.
+*   **Linux Live Persistence & Collapsible Kernel Grouping (`reboot-core/src/distro.rs`, `reboot-core/src/entries.rs`, `src/ui/`)**:
+    *   Add automatic sibling persistence detection (`casper-rw`, `persistence.img`, `cow.img` / `*.cow`) for Ubuntu, Debian Live, Arch, and SystemRescue ISOs.
+    *   Add collapsible Linux kernel grouping (`→` / `←`) shared across both GOP GUI and Text/Serial TUI via `build_display_rows`.
+*   **Full NVRAM Management & Sandbox CoW Editor (`src/nvram.rs`, `src/ui/firmware.rs`, `src/ui/explorer.rs`)**:
+    *   Add confirmed `BootOrder` reordering (`[+]`/`[-]`), `BootXXXX` active toggle (`[A]`), last-boot label memory (`RebootLastBoot`), and `RebootBootOnce` Auto-Rollback detection.
+    *   Add interactive line-oriented text editor (`[E]`) inside the 16 MiB CoW Sandbox Explorer writing exclusively to RAM via `FsVfsMut::write_file`.
+*   **Secure Boot Tooling (`docs/secure-boot.md`, `tools/sign_reboot.sh`)**:
+    *   Add Shim + MOK signing script (`openssl` + `sbsign`) and enrollment guide.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

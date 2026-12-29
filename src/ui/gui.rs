@@ -7,6 +7,7 @@
 //! allocates a 63 MiB 4K software double buffer. Automatically falls back to TUI if
 //! GOP is unavailable or below 640x480.
 
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -14,7 +15,7 @@ use alloc::vec::Vec;
 
 use reboot_core::arch::TargetArch;
 use reboot_core::config::RebootConfig;
-use reboot_core::entries::{BootEntry, EntryCategory};
+use reboot_core::entries::{BootEntry, EntryCategory, KernelGroupKey, build_display_rows};
 use uefi::boot::{
     OpenProtocolAttributes, OpenProtocolParams, ScopedProtocol, get_handle_for_protocol,
     image_handle, open_protocol,
@@ -173,6 +174,7 @@ pub fn run_gop_menu(
     let mut selected_filtered = default_idx;
     let mut filter = String::new();
     let mut filter_mode = false;
+    let mut expanded_groups: BTreeSet<KernelGroupKey> = BTreeSet::new();
     let extra_cmdline = config.extra_cmdline.clone();
     let mut remaining_secs = if entries.get(default_idx).is_some_and(|e| e.is_launchable()) {
         config.timeout_seconds
@@ -200,15 +202,10 @@ pub fn run_gop_menu(
     let text_y_off = (row_h.saturating_sub(GLYPH_H * scale)) / 2;
 
     loop {
-        let filtered: Vec<usize> = entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.matches_filter(&filter))
-            .map(|(i, _)| i)
-            .collect();
+        let rows = build_display_rows(entries, &filter, &expanded_groups);
 
-        if selected_filtered >= filtered.len() && !filtered.is_empty() {
-            selected_filtered = filtered.len() - 1;
+        if selected_filtered >= rows.len() && !rows.is_empty() {
+            selected_filtered = rows.len() - 1;
         }
 
         // Background + Header
@@ -242,7 +239,7 @@ pub fn run_gop_menu(
                 "Filter: /{}{}  ({} match)",
                 filter,
                 if filter_mode { "_" } else { "" },
-                filtered.len()
+                rows.len()
             );
             fill_rect(&mut gop, pad, cursor_y, screen_w - pad * 2, row_h, CARD_BG);
             draw_text(
@@ -262,7 +259,7 @@ pub fn run_gop_menu(
         let avail_h = screen_h.saturating_sub(cursor_y + footer_h + 12 * scale);
         let max_rows = (avail_h / (row_h + 4 * scale)).max(1);
 
-        if filtered.is_empty() {
+        if rows.is_empty() {
             draw_text(
                 &mut gop,
                 pad,
@@ -274,8 +271,8 @@ pub fn run_gop_menu(
                 screen_w.saturating_sub(pad * 2),
             );
         } else {
-            for (vis_idx, &entry_idx) in filtered.iter().enumerate().take(max_rows) {
-                let e = &entries[entry_idx];
+            for (vis_idx, row) in rows.iter().enumerate().take(max_rows) {
+                let e = &entries[row.entry_index];
                 let is_sel = vis_idx == selected_filtered;
                 let bg = if is_sel { CARD_SEL_BG } else { CARD_BG };
                 let card_w = screen_w.saturating_sub(pad * 2);
@@ -285,7 +282,11 @@ pub fn run_gop_menu(
                     fill_rect(&mut gop, pad, cursor_y, 4 * scale, row_h, ACCENT_CYAN);
                 }
 
-                let badge_text = format!("[{}]", e.category().badge());
+                let badge_text = if row.is_group_child {
+                    String::from("  |-")
+                } else {
+                    format!("[{}]", e.category().badge())
+                };
                 draw_text(
                     &mut gop,
                     pad + 10 * scale,
@@ -297,11 +298,15 @@ pub fn run_gop_menu(
                     60 * scale,
                 );
 
-                let line_text = format!(
-                    "{:<6}  {}",
-                    e.fs_identifier,
-                    e.label
-                );
+                let line_text = if row.hidden_siblings > 0 {
+                    let fold = if row.is_expanded { "[-]" } else { "[+]" };
+                    format!(
+                        "{:<6}  {} {} (+{})",
+                        e.fs_identifier, e.label, fold, row.hidden_siblings
+                    )
+                } else {
+                    format!("{:<6}  {}", e.fs_identifier, e.label)
+                };
                 draw_text(
                     &mut gop,
                     pad + 68 * scale,
@@ -361,9 +366,9 @@ pub fn run_gop_menu(
             None => {
                 if let Some(secs) = remaining_secs {
                     if secs <= 1 {
-                        let target = filtered
+                        let target = rows
                             .get(selected_filtered)
-                            .copied()
+                            .map(|r| r.entry_index)
                             .unwrap_or(default_idx);
                         return Some(MenuAction::Launch {
                             entry_index: target,
@@ -405,8 +410,22 @@ pub fn run_gop_menu(
                         selected_filtered = selected_filtered.saturating_sub(1);
                     }
                     Key::Special(ScanCode::DOWN) => {
-                        if selected_filtered + 1 < filtered.len() {
+                        if selected_filtered + 1 < rows.len() {
                             selected_filtered += 1;
+                        }
+                    }
+                    Key::Special(ScanCode::RIGHT) => {
+                        if let Some(row) = rows.get(selected_filtered)
+                            && let Some(key) = row.group_key
+                        {
+                            expanded_groups.insert(key);
+                        }
+                    }
+                    Key::Special(ScanCode::LEFT) => {
+                        if let Some(row) = rows.get(selected_filtered)
+                            && let Some(key) = row.group_key
+                        {
+                            expanded_groups.remove(&key);
                         }
                     }
                     Key::Special(ScanCode::FUNCTION_2) => return Some(MenuAction::OpenExplorer),
@@ -416,7 +435,7 @@ pub fn run_gop_menu(
                     Key::Printable(c) => match char::from(c) {
                         'k' => selected_filtered = selected_filtered.saturating_sub(1),
                         'j' => {
-                            if selected_filtered + 1 < filtered.len() {
+                            if selected_filtered + 1 < rows.len() {
                                 selected_filtered += 1;
                             }
                         }
@@ -429,7 +448,8 @@ pub fn run_gop_menu(
                         'f' | 'F' => return Some(MenuAction::OpenFirmware),
                         'r' | 'R' => return Some(MenuAction::RescanDisks),
                         '\r' | '\n' => {
-                            if let Some(&entry_index) = filtered.get(selected_filtered) {
+                            if let Some(row) = rows.get(selected_filtered) {
+                                let entry_index = row.entry_index;
                                 if entries[entry_index].is_launchable() {
                                     return Some(MenuAction::Launch {
                                         entry_index,

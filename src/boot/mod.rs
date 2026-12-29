@@ -7,6 +7,7 @@ pub mod efi;
 pub mod el_torito;
 pub mod linux;
 pub mod virtual_block;
+pub mod windows;
 
 use reboot_core::arch::{PeValidationError, TargetArch};
 use reboot_core::discovery::{DiskImageError, ElToritoError, LinuxLoadError};
@@ -26,6 +27,8 @@ pub enum BootError {
     ElTorito(ElToritoError),
     DiskImage(DiskImageError),
     LinuxLoad(LinuxLoadError),
+    WindowsWimInvalid,
+    WindowsBootMgrNotFound,
     PeValidation(PeValidationError),
     UefiLoadFailed(uefi::Status),
     UefiStartFailed(uefi::Status),
@@ -42,6 +45,10 @@ impl core::fmt::Display for BootError {
             Self::ElTorito(e) => write!(f, "El Torito error: {}", e),
             Self::DiskImage(e) => write!(f, "Disk image error: {}", e),
             Self::LinuxLoad(e) => write!(f, "Linux EFI Stub error: {}", e),
+            Self::WindowsWimInvalid => write!(f, "Invalid Windows WIM header (missing MSWIM magic)"),
+            Self::WindowsBootMgrNotFound => {
+                write!(f, "Windows Boot Manager (bootmgfw.efi) not found on discovered disks")
+            }
             Self::PeValidation(e) => write!(f, "PE/COFF validation error: {}", e),
             Self::UefiLoadFailed(s) => write!(f, "UEFI LoadImage failed ({:?})", s),
             Self::UefiStartFailed(s) => write!(f, "UEFI StartImage failed ({:?})", s),
@@ -193,6 +200,21 @@ pub fn launch_entry(
                 arch,
             )
         }
+        (
+            BootEngine::WindowsWim,
+            EntrySource::File {
+                disk_index,
+                partition_selector,
+                path,
+            },
+        ) => windows::boot_windows_wim(
+            disks,
+            *disk_index,
+            *partition_selector,
+            path,
+            parent_handle,
+            arch,
+        ),
         (
             BootEngine::ElToritoEfi,
             EntrySource::Url { url },

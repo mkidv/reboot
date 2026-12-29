@@ -35,10 +35,11 @@ The project is split into a firmware-independent core (fully unit- and integrati
   - Streams only the blocks actually needed through `rimdisk::DiskSession` and `FsVfs::open_file()` (`ExtentRimRead`).
   - Supports **GPT**, **MBR**, unpartitioned **RAW** volumes, and **512 B / 4096 B (`4Kn`)** logical sector geometries.
 - **Universal Boot Engines**:
-  - **Direct Linux EFI Stub (`EFI_LOAD_FILE2_PROTOCOL`)**: loads `vmlinuz` + `initrd` directly from live ISOs (**SystemRescue**, **Arch**, **Ubuntu**, **Debian Live**, **Alpine**) with automatic GPT `PARTUUID` loopback cmdline generation, or directly from host **`/boot/vmlinuz*`** kernels on **EXT4 / FAT / ExFAT / NTFS** with automatic `initramfs` matching.
+  - **Direct Linux EFI Stub (`EFI_LOAD_FILE2_PROTOCOL`)**: loads `vmlinuz` + `initrd` directly from live ISOs (**SystemRescue**, **Arch**, **Ubuntu**, **Debian Live**, **Alpine**) with automatic GPT `PARTUUID` loopback cmdline and sibling persistence detection (`casper-rw`, `persistence.img`, `cow.img`), or directly from host **`/boot/vmlinuz*`** kernels on **EXT4 / FAT / ExFAT / NTFS** with automatic `initramfs` matching and collapsible kernel grouping (`→` / `←`).
   - **Lazy El Torito EFI**: extracts and validates only the final PE/COFF `.efi` payload from El Torito FAT boot images across any RIM-supported host filesystem.
   - **Direct EFI & UKI**: auto-discovers Windows Boot Manager (`bootmgfw.efi`), `systemd-boot`, GRUB, `/EFI/Linux/*.efi` UKIs, and UEFI Shell, attaching the partition's native firmware `DevicePath` when available.
-  - **Virtual UEFI `BlockIO`**: RAII `VirtualBlockGuard` exposing any `RimRead` stream as a temporary pre-handoff read-only `EFI_BLOCK_IO_PROTOCOL` + `DevicePath` + `connect_controller`.
+  - **Disk Image Boot & Virtual UEFI `BlockIO`**: lazily extracts internal `.efi` loaders from `.img`, `.vhd`, `.qcow2`, `.vdi`, and `.vmdk` images via `DiskSession<'_>` and exposes the image stream through RAII `VirtualBlockGuard` (`EFI_BLOCK_IO_PROTOCOL` + `DevicePath` + `connect_controller`).
+  - **Experimental Windows `.wim` Boot**: discovers `/sources/*.wim` / `/WIM/*.wim`, lazily validates the 8-byte `MSWIM` magic, and chainloads `bootmgfw.efi`.
   - **PE/COFF Architecture Guard**: explicitly validates DOS/PE headers, UEFI subsystem, and target CPU architecture (`0x8664` / `0xAA64`) before calling `LoadImage`.
 - **Dual UI (GOP Framebuffer + Headless Serial TUI)**:
   - Zero-bloat **GOP GUI** using `BltOp::VideoFill` and a built-in 8×8 bitmap font (`< 64 KiB` tile buffer, automatic HiDPI 1x/2x/3x scaling — never allocates a 63 MiB 4K software double buffer).
@@ -48,10 +49,11 @@ The project is split into a firmware-independent core (fully unit- and integrati
   - Browse **FAT12/16/32, ExFAT, EXT2/3/4, NTFS, ISO9660, ZIP, TAR** and recursively open nested **`.iso`, `.img`, `.vhd`, `.qcow2`, `.vdi`, `.vmdk`, `.tar`, `.zip`** containers without full extraction.
   - Bounded **4 KiB windowed viewer** with automatic UTF-8 text / hex+ASCII dump rendering.
   - **Read-Only `fsck` (`[C]`)**: runs `DiskSession::check_partition()` and displays structured `VerifyReport` findings without mutating storage.
-  - **Bounded CoW Sandbox (`[S]`) & Verified Inter-FS Copy (`[Y]`)**: test mutations or copy files across filesystems inside a 16 MiB RAM CoW overlay with streaming 64-bit FNV-1a source/destination hash verification and zero physical disk writes.
-- **Firmware, NVRAM (`[F3]` / `[F]`) & Optional Provisioning**:
+  - **Bounded CoW Sandbox (`[S]`), Inline Text Editor (`[E]`) & Verified Inter-FS Copy (`[Y]`)**: edit config files or copy files across filesystems inside a 16 MiB RAM CoW overlay (`FsVfsMut`) with streaming 64-bit FNV-1a hash verification and zero physical disk writes.
+- **Firmware, NVRAM (`[F3]` / `[F]`), Secure Boot & Optional Provisioning**:
   - Displays `SecureBoot` / `SetupMode`, `BootCurrent`, `BootNext`, `OsIndicationsSupported`, and decoded `BootOrder` (`BootXXXX`) entries.
-  - Confirmed **`BootNext` (Boot-Once)** without modifying `BootOrder`, and confirmed **`OsIndications`** (Reboot to UEFI Firmware Setup).
+  - Confirmed **`BootNext` (Boot-Once)**, `BootOrder` reordering (`[+]`/`[-]`), `BootXXXX` active toggle (`[A]`), last-boot memory (`RebootLastBoot`), Auto-Rollback detection, and **`OsIndications`** (Reboot to UEFI Firmware Setup).
+  - Documented **Secure Boot (Shim + MOK)** signing workflow ([docs/secure-boot.md](docs/secure-boot.md) + [tools/sign_reboot.sh](tools/sign_reboot.sh)).
   - Optional **`rimgen` Self-Install (`[I]`)** gated behind `--features provisioning`, automatically excluding the active boot drive (`LoadedImage::device()`).
 - **HTTP Range Streaming (`HttpRangeRimRead`)**:
   - `no_std + alloc` bounded LRU block-cached `RimRead` adapter over UEFI `EFI_HTTP_PROTOCOL` (`206 Partial Content` + `ETag` verification, explicit fail-closed refusal if the server ignores `Range`).

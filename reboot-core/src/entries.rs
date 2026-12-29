@@ -2,7 +2,9 @@
 
 //! Unified boot entry model distinguishing discovery, chainloading, and full OS boot.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::arch::TargetArch;
 
@@ -99,6 +101,7 @@ pub enum BootEngine {
     LinuxEfiStub,
     ElToritoEfi,
     VirtualBlockEfi,
+    WindowsWim,
     None,
 }
 
@@ -171,4 +174,106 @@ impl BootEntry {
             || self.fs_identifier.to_ascii_lowercase().contains(&q)
             || self.category().badge().to_ascii_lowercase().contains(&q)
     }
+
+    /// Returns the kernel group key if this entry is a host Linux kernel stored on a partition.
+    #[inline]
+    pub fn kernel_group_key(&self) -> Option<KernelGroupKey> {
+        if self.payload != PayloadKind::LinuxKernel {
+            return None;
+        }
+        match self.source {
+            EntrySource::File {
+                disk_index,
+                partition_selector,
+                ..
+            } => Some(KernelGroupKey {
+                disk_index,
+                partition_selector,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Identifies a collapsible group of multiple Linux kernels on the same disk/partition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KernelGroupKey {
+    pub disk_index: usize,
+    pub partition_selector: Option<usize>,
+}
+
+/// Visible menu row produced by [`build_display_rows`] for both TUI and GOP GUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayRow {
+    pub entry_index: usize,
+    pub group_key: Option<KernelGroupKey>,
+    pub hidden_siblings: usize,
+    pub is_expanded: bool,
+    pub is_group_child: bool,
+}
+
+/// Builds the visible menu rows applying `filter` and collapsing multiple Linux kernels
+/// on the same partition under their primary entry unless expanded via `→`.
+pub fn build_display_rows(
+    entries: &[BootEntry],
+    filter: &str,
+    expanded_groups: &BTreeSet<KernelGroupKey>,
+) -> Vec<DisplayRow> {
+    let mut group_members: BTreeMap<KernelGroupKey, Vec<usize>> = BTreeMap::new();
+    let mut matched_indices = Vec::new();
+
+    for (idx, entry) in entries.iter().enumerate() {
+        if !entry.matches_filter(filter) {
+            continue;
+        }
+        matched_indices.push(idx);
+        if let Some(key) = entry.kernel_group_key() {
+            group_members.entry(key).or_default().push(idx);
+        }
+    }
+
+    let mut rows = Vec::with_capacity(matched_indices.len());
+    let mut emitted_groups = BTreeSet::new();
+
+    for idx in matched_indices {
+        let entry = &entries[idx];
+        if let Some(key) = entry.kernel_group_key()
+            && let Some(members) = group_members.get(&key)
+            && members.len() > 1
+        {
+            if !emitted_groups.insert(key) {
+                continue;
+            }
+            let is_expanded = expanded_groups.contains(&key);
+            rows.push(DisplayRow {
+                entry_index: members[0],
+                group_key: Some(key),
+                hidden_siblings: members.len() - 1,
+                is_expanded,
+                is_group_child: false,
+            });
+            if is_expanded {
+                for &child_idx in &members[1..] {
+                    rows.push(DisplayRow {
+                        entry_index: child_idx,
+                        group_key: Some(key),
+                        hidden_siblings: 0,
+                        is_expanded: true,
+                        is_group_child: true,
+                    });
+                }
+            }
+            continue;
+        }
+
+        rows.push(DisplayRow {
+            entry_index: idx,
+            group_key: None,
+            hidden_siblings: 0,
+            is_expanded: false,
+            is_group_child: false,
+        });
+    }
+
+    rows
 }

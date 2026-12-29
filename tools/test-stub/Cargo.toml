@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "test-stub"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+uefi = { version = "0.40.0", default-features = false }

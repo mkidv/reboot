@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "mktestdisk"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+rimio = { version = "0.12.0", features = ["std", "alloc"] }
+rimpart = { version = "0.12.0", features = ["std", "alloc"] }
+rimfs = { version = "0.12.0", features = ["std", "alloc", "fat", "exfat", "ext", "iso"] }

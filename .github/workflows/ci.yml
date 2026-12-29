@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, dev]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Host tests (reboot-core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run reboot-core test suite
+        run: cargo test -p reboot-core --features std -- --nocapture
+
+  uefi-builds:
+    name: UEFI dual-arch builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-uefi,aarch64-unknown-uefi
+      - name: Build x86_64-unknown-uefi (default)
+        run: cargo build --release --target x86_64-unknown-uefi
+      - name: Check x86_64-unknown-uefi (provisioning)
+        run: cargo check --target x86_64-unknown-uefi --features provisioning
+      - name: Build aarch64-unknown-uefi (default)
+        run: cargo build --release --target aarch64-unknown-uefi
+      - name: Check aarch64-unknown-uefi (provisioning)
+        run: cargo check --target aarch64-unknown-uefi --features provisioning
+      - name: Report EFI binary sizes
+        run: ls -lh target/x86_64-unknown-uefi/release/reboot.efi target/aarch64-unknown-uefi/release/reboot.efi

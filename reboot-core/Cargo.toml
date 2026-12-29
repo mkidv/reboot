@@ -1,0 +1,25 @@
+[package]
+name = "reboot-core"
+version = "0.5.0"
+edition = "2024"
+license = "MIT"
+
+[features]
+default = []
+std = [
+    "rimio/std",
+    "rimdisk/std",
+    "rimfs/std",
+    "serde/std",
+]
+
+[dependencies]
+rimio = { version = "0.12.0", default-features = false, features = ["alloc"] }
+rimdisk = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
+rimfs = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
+serde = { version = "1.0.219", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+rimpart = { version = "0.12.0", features = ["std", "alloc"] }
+rimimg = { version = "0.12.0", features = ["std", "alloc"] }
+rimgen = { version = "0.12.0", features = ["std", "alloc", "fat", "exfat"] }

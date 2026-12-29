@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    ".",
+    "reboot-core",
+]
+
+[package]
+name = "reboot"
+version = "0.5.0"
+edition = "2024"
+license = "MIT"
+
+[features]
+default = []
+# Explicitly gates physical disk provisioning via rimgen (Phase 5C).
+provisioning = ["dep:rimgen"]
+
+[dependencies]
+reboot-core = { path = "reboot-core", default-features = false }
+uefi = { version = "0.40.0", default-features = false, features = ["alloc"] }
+uefi-raw = { version = "0.16.0", default-features = false }
+log = "0.4"
+rimio = { version = "0.12.0", default-features = false, features = ["alloc", "uefi"] }
+rimdisk = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
+rimfs = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs", "iso", "zip", "tar"] }
+rimgen = { version = "0.12.0", default-features = false, features = ["alloc", "fat", "exfat", "ext", "ntfs"], optional = true }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

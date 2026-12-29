@@ -1,0 +1,9 @@
+/target
+/tools/*/target
+*.img
+*.vhd
+*.vhdx
+*.qcow2
+*.iso
+/layout/ISO/
+/layout/EFI/

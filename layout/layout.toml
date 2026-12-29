@@ -1,0 +1,15 @@
+[[partitions]]
+name = "EFI"
+type = "esp"
+mountpoint = "EFI"
+size = "auto"
+fs = "fat32"
+bootable = true
+
+[[partitions]]
+name = "ISO"
+type = "data"
+mountpoint = "ISO"
+size = "auto"
+fs = "exfat"
+

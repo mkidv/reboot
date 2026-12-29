@@ -384,7 +384,7 @@ fn run_self_install_wizard(arch: TargetArch) -> String {
 
                 let esp_sectors: u64 = (64 * 1024 * 1024) / (bs as u64);
                 let total_sectors = total_bytes / (bs as u64);
-                let data_sectors = total_sectors.saturating_sub(esp_sectors + 4096);
+                let data_sectors = total_sectors.saturating_sub(esp_sectors + 8192);
 
                 let esp_tree = FsNode::Container {
                     attr: FileAttributes::new_dir(),
@@ -434,6 +434,7 @@ fn run_self_install_wizard(arch: TargetArch) -> String {
                 let mut layout = Layout::new(guid_gen.generate_guid())
                     .add_partition(esp)
                     .add_partition(data);
+                layout.total_disk_sectors = Some(total_sectors);
 
                 clear_screen();
                 println!("Synthesizing GPT + FAT32 ESP + ExFAT ISO_DATA via rimgen...");

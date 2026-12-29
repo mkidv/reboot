@@ -70,9 +70,9 @@ where
     let bs = u64::from(sector_size.max(512));
     let total_sectors = total_bytes / bs;
     let esp_sectors = DEFAULT_ESP_BYTES / bs;
-    // Leave 4096 sectors headroom for GPT primary/backup headers and 1 MiB alignment.
+    // Leave 8192 sectors (4 MiB) headroom for primary/backup GPT + 3x 1 MiB partition alignment.
     let data_sectors = total_sectors
-        .checked_sub(esp_sectors + 4096)
+        .checked_sub(esp_sectors + 8192)
         .filter(|&s| s > 0)
         .ok_or_else(|| anyhow::anyhow!("Target drive too small after GPT alignment"))?;
 
@@ -135,6 +135,7 @@ where
     let mut layout = Layout::new(guid_gen.generate_guid())
         .add_partition(esp)
         .add_partition(data);
+    layout.total_disk_sectors = Some(total_sectors);
 
     let report = build_on_io_with_options_and_events(
         &mut layout,

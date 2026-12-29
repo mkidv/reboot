@@ -3,6 +3,8 @@
 //! `reboot-installer`: cross-platform pure-Rust USB/disk flasher & non-destructive ESP updater
 //! for Reboot, powered by RIM 0.12.1 (`rimhost::devices`, `rimgen`, `rimdisk`, `rimfs`).
 
+mod tui;
+
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -20,6 +22,8 @@ fn print_usage() {
         r#"reboot-installer 0.5.0 -- Pure-Rust USB/Disk Installer for Reboot (RIM 0.12.1)
 
 USAGE:
+  reboot-installer           (launches interactive ratatui TUI wizard)
+  reboot-installer tui       (launches interactive ratatui TUI wizard)
   reboot-installer list
   reboot-installer install (--device <PATH> | --image <FILE> [--size-mib <N>]) [OPTIONS]
   reboot-installer update  (--device <PATH> | --image <FILE>) [OPTIONS]
@@ -123,10 +127,10 @@ fn parse_common_args(args: &[String]) -> Result<CommonArgs> {
             }
             "--image" => {
                 i += 1;
-                parsed.image = Some(PathBuf::from(
-                    args.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--image requires a value"))?,
-                ));
+                parsed.image =
+                    Some(PathBuf::from(args.get(i).ok_or_else(|| {
+                        anyhow::anyhow!("--image requires a value")
+                    })?));
             }
             "--size-mib" => {
                 i += 1;
@@ -152,10 +156,10 @@ fn parse_common_args(args: &[String]) -> Result<CommonArgs> {
             }
             "--config" => {
                 i += 1;
-                parsed.config = Some(PathBuf::from(
-                    args.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--config requires a value"))?,
-                ));
+                parsed.config =
+                    Some(PathBuf::from(args.get(i).ok_or_else(|| {
+                        anyhow::anyhow!("--config requires a value")
+                    })?));
             }
             "--iso" => {
                 i += 1;
@@ -223,7 +227,9 @@ fn find_drive(device_path: &str) -> Result<PhysicalDriveInfo> {
         .into_iter()
         .find(|d| d.device_path.eq_ignore_ascii_case(device_path))
         .ok_or_else(|| {
-            anyhow::anyhow!("Physical drive '{device_path}' not found (run `reboot-installer list`)")
+            anyhow::anyhow!(
+                "Physical drive '{device_path}' not found (run `reboot-installer list`)"
+            )
         })
 }
 
@@ -389,12 +395,16 @@ fn cmd_update(args: &CommonArgs) -> Result<()> {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
+    if args.is_empty() {
+        return tui::run_tui();
+    }
+    if matches!(args[0].as_str(), "-h" | "--help" | "help") {
         print_usage();
         return Ok(());
     }
 
     match args[0].as_str() {
+        "tui" => tui::run_tui(),
         "list" => cmd_list(),
         "install" => {
             let parsed = parse_common_args(&args[1..])?;

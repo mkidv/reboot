@@ -10,10 +10,8 @@ use rimio::prelude::{FileRimIO, ReadOnlyFileRimIO};
 
 #[test]
 fn install_dual_arch_and_update_esp_non_destructively() {
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "reboot_installer_test_{}",
-        std::process::id()
-    ));
+    let tmp_dir =
+        std::env::temp_dir().join(format!("reboot_installer_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).unwrap();
 
     let img_path = tmp_dir.join("reboot_usb.img");
@@ -43,12 +41,18 @@ fn install_dual_arch_and_update_esp_non_destructively() {
     let mut saw_gpt = false;
     let mut formatted_parts = 0usize;
 
-    let report = install_to_io(&mut io, total_bytes, 512, &initial_payloads, |ev| match ev {
-        BuildEvent::LayoutPlanned { .. } => saw_planned = true,
-        BuildEvent::GptWritten { .. } => saw_gpt = true,
-        BuildEvent::PartitionFormatted(_) => formatted_parts += 1,
-        _ => {}
-    })
+    let report = install_to_io(
+        &mut io,
+        total_bytes,
+        512,
+        &initial_payloads,
+        |ev| match ev {
+            BuildEvent::LayoutPlanned { .. } => saw_planned = true,
+            BuildEvent::GptWritten { .. } => saw_gpt = true,
+            BuildEvent::PartitionFormatted(_) => formatted_parts += 1,
+            _ => {}
+        },
+    )
     .expect("install_to_io should succeed");
 
     assert!(saw_planned);
@@ -63,8 +67,8 @@ fn install_dual_arch_and_update_esp_non_destructively() {
         reboot_toml: None,
         iso_files: Vec::new(),
     };
-    let upd = update_existing_esp(&mut io, &update_payloads)
-        .expect("update_existing_esp should succeed");
+    let upd =
+        update_existing_esp(&mut io, &update_payloads).expect("update_existing_esp should succeed");
     assert_eq!(upd.esp_partition_index, 1);
     assert_eq!(upd.updated_files, vec!["/EFI/BOOT/BOOTX64.EFI"]);
     drop(io);

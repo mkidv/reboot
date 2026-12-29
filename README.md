@@ -98,7 +98,10 @@ cargo test -p reboot-core --features std
 ### 4. Install or Update a Reboot USB Drive (`reboot-installer`)
 
 ```bash
-# List physical drives (pure OS syscalls, system disk automatically protected)
+# Launch interactive ratatui TUI wizard (default when run with no arguments)
+cargo run --manifest-path tools/reboot-installer/Cargo.toml
+
+# Or use scriptable CLI subcommands:
 cargo run --manifest-path tools/reboot-installer/Cargo.toml -- list
 
 # Flash a dual-arch Reboot USB drive (GPT + FAT32 ESP + ExFAT ISOS) and stream an ISO

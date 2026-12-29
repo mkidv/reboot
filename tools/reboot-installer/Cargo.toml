@@ -9,6 +9,8 @@ description = "Cross-platform pure-Rust USB/disk installer and non-destructive E
 
 [dependencies]
 anyhow = "1.0"
+crossterm = "0.28"
+ratatui = "0.29"
 rimio = { version = "0.12.1", features = ["std", "alloc"] }
 rimdisk = { version = "0.12.1", features = ["std", "alloc", "fat", "exfat", "ext", "ntfs", "iso"] }
 rimfs = { version = "0.12.1", features = ["std", "alloc", "fat", "exfat", "ext", "ntfs", "iso"] }

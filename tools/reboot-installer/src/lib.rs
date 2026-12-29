@@ -190,9 +190,7 @@ pub fn update_existing_esp<IO: RimIO>(
     io: &mut IO,
     payloads: &RebootPayloads,
 ) -> Result<UpdateReport> {
-    if payloads.boot_x64.is_none()
-        && payloads.boot_aa64.is_none()
-        && payloads.reboot_toml.is_none()
+    if payloads.boot_x64.is_none() && payloads.boot_aa64.is_none() && payloads.reboot_toml.is_none()
     {
         bail!("Nothing to update: provide at least one of --x64, --aa64, or --config");
     }
@@ -221,9 +219,9 @@ pub fn update_existing_esp<IO: RimIO>(
         .ok_or_else(|| anyhow::anyhow!("No FAT EFI System Partition found on target disk"))?;
 
     let esp_index = esp.index;
-    let mut vfs = session
-        .open_vfs_mut(Some(esp_index))
-        .map_err(|e| anyhow::anyhow!("Failed to open ESP partition {esp_index} ReadWrite: {e:?}"))?;
+    let mut vfs = session.open_vfs_mut(Some(esp_index)).map_err(|e| {
+        anyhow::anyhow!("Failed to open ESP partition {esp_index} ReadWrite: {e:?}")
+    })?;
 
     // Ensure `/EFI` and `/EFI/BOOT` directories exist.
     let dir_attrs = FileAttributes::new_dir();
@@ -239,22 +237,40 @@ pub fn update_existing_esp<IO: RimIO>(
 
     if let Some(ref x64) = payloads.boot_x64 {
         let mut r = SliceRimIO::new(x64);
-        vfs.write_file("/EFI/BOOT/BOOTX64.EFI", &mut r, x64.len() as u64, &file_attrs, true)
-            .map_err(|e| anyhow::anyhow!("Failed to write /EFI/BOOT/BOOTX64.EFI: {e:?}"))?;
+        vfs.write_file(
+            "/EFI/BOOT/BOOTX64.EFI",
+            &mut r,
+            x64.len() as u64,
+            &file_attrs,
+            true,
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to write /EFI/BOOT/BOOTX64.EFI: {e:?}"))?;
         updated_files.push("/EFI/BOOT/BOOTX64.EFI".to_string());
     }
 
     if let Some(ref aa64) = payloads.boot_aa64 {
         let mut r = SliceRimIO::new(aa64);
-        vfs.write_file("/EFI/BOOT/BOOTAA64.EFI", &mut r, aa64.len() as u64, &file_attrs, true)
-            .map_err(|e| anyhow::anyhow!("Failed to write /EFI/BOOT/BOOTAA64.EFI: {e:?}"))?;
+        vfs.write_file(
+            "/EFI/BOOT/BOOTAA64.EFI",
+            &mut r,
+            aa64.len() as u64,
+            &file_attrs,
+            true,
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to write /EFI/BOOT/BOOTAA64.EFI: {e:?}"))?;
         updated_files.push("/EFI/BOOT/BOOTAA64.EFI".to_string());
     }
 
     if let Some(ref toml_bytes) = payloads.reboot_toml {
         let mut r = SliceRimIO::new(toml_bytes);
-        vfs.write_file("/reboot.toml", &mut r, toml_bytes.len() as u64, &file_attrs, true)
-            .map_err(|e| anyhow::anyhow!("Failed to write /reboot.toml: {e:?}"))?;
+        vfs.write_file(
+            "/reboot.toml",
+            &mut r,
+            toml_bytes.len() as u64,
+            &file_attrs,
+            true,
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to write /reboot.toml: {e:?}"))?;
         updated_files.push("/reboot.toml".to_string());
     }
 
@@ -270,8 +286,12 @@ pub fn update_existing_esp<IO: RimIO>(
 /// Auto-discovers locally built `reboot.efi` binaries under `target/<arch>/release/reboot.efi`.
 pub fn detect_default_efi_binary(target_triple: &str) -> Option<PathBuf> {
     let candidates = [
-        Path::new("target").join(target_triple).join("release/reboot.efi"),
-        Path::new("../../target").join(target_triple).join("release/reboot.efi"),
+        Path::new("target")
+            .join(target_triple)
+            .join("release/reboot.efi"),
+        Path::new("../../target")
+            .join(target_triple)
+            .join("release/reboot.efi"),
     ];
     candidates.into_iter().find(|p| p.is_file())
 }
